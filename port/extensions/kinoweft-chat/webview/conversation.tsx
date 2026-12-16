@@ -1,6 +1,8 @@
+import {Skyline} from './skyline.tsx'
 import {useState, useRef, useEffect} from 'preact/hooks'
-import {Archive, Bookmark, Check, ChevronRight, CircleDot, Copy, Ellipsis, FileText, Folder, GitBranch, History, LoaderCircle, MessageSquare, PencilLine, Pin, RotateCcw, Search} from 'lucide-preact'
-import {usageAmount,effortLabels, type PublicState, type Row, type Summary} from '../src/types.ts'
+import {ArchiveRestore, Archive, ChevronRight, CircleDot, Ellipsis, Folder, GitBranch, History, LoaderCircle, MessageSquare, PencilLine, Pin, Search} from 'lucide-preact'
+import {Prompt,ResponseActions} from './message-parts.tsx'
+import {type PublicState, type Row, type Summary} from '../src/types.ts'
 import {Diff, Markdown} from './markdown.tsx'
 
 type Send=(type:string,data?:Record<string,unknown>)=>void
@@ -21,18 +23,35 @@ function target(row:Row){
  }catch{return ''}
 }
 function SessionIcon({item}:{item:Summary}){return item.pending?<CircleDot class="attention"/>:item.running?<LoaderCircle class="spin"/>:item.pinned?<Pin/>:item.parent?<GitBranch/>:<MessageSquare/>}
-export function Start({s,send,page,toggle}:{toggle:(key:string)=>void}&Props){
- const recent=s.recent.filter(item=>item.id!==s.session.id&&!item.archived).slice(0,5)
- return <section class={'welcome'+(recent.length?' returning':'')}>
-  <div class="welcome-heading">
-   <h1><svg aria-hidden="true" viewBox="0 0 30 30" fill="currentColor"><path d="M3 3h7v10l10-10h8L10 21v6H3z"/><path opacity=".62" d="m12.5 19 5-5 11 13h-9z"/></svg>KinoWeft</h1>
-   {s.workspace&&<div class="workspace-name" title={s.workspace}><Folder/><span>{s.workspace}</span></div>}
-   {!recent.length&&<div class="shortcuts"><button onClick={()=>toggle('attach')}><kbd>@</kbd>添加上下文</button><button onClick={()=>toggle('commands')}><kbd>/</kbd>命令</button></div>}
-  </div>
-  {!!recent.length&&<div class="recent-list"><div class="recent-label">最近会话<button onClick={()=>page('history')}>查看全部<ChevronRight/></button></div>{recent.map(item=><button class="recent-item" key={item.id} onClick={()=>send('load',{id:item.id})} title={item.title}><SessionIcon item={item}/><span>{item.title||'新会话'}</span><small>{item.pending?'等待确认':item.running?'进行中':relative(item.updated)}</small></button>)}</div>}
+export function TitleInput({item,send,close}:{item:Summary;send:Send;close:()=>void}){
+ const input=useRef<HTMLInputElement>(null),done=useRef(false)
+ useEffect(()=>{input.current?.focus();input.current?.select()},[])
+ const finish=(save:boolean)=>{
+   if(done.current)return
+   done.current=true
+   const title=input.current?.value.trim()
+   if(save&&title&&title!==item.title)send('renameSession',{id:item.id,title,previous:item.title})
+   close()
+ }
+ return <input class="title-edit" aria-label="会话名称" maxLength={120} ref={input} defaultValue={item.title} onBlur={()=>finish(true)} onKeyDown={e=>{
+   e.stopPropagation();if(e.isComposing||e.keyCode===229)return
+   if(e.key==='Enter'||e.key==='Escape'){e.preventDefault();finish(e.key==='Enter')}
+ }}/>
+}
+export function Start({s,send}:Pick<Props,'s'|'send'>){
+ const recent=s.recent.filter(r=>!r.archived&&r.id!==s.session.id).slice(0,3)
+ return <section class="welcome">
+  <Skyline compact/>
+  {!s.workspace?<button class="link" onClick={()=>send('openWorkspace')}><Folder/>打开文件夹</button>:recent.length?<div class="recent-list" role="group" aria-label="最近会话">
+   <small>最近会话</small>
+   {recent.map(item=><button class="recent-item" key={item.id} onClick={()=>send('load',{id:item.id})} title={item.title}>
+    <span>{item.title||'未命名'}</span><small>{item.pending?'等待确认':item.running?'进行中':relative(item.updated)}</small>
+   </button>)}
+  </div>:<div>按 <kbd>Shift</kbd> <kbd>Tab</kbd> 切换权限模式</div>}
  </section>
 }
 export function HistoryMenu({s,send,page,query,onQuery,archived,onArchive,items,hasMore,more}:{query:string;onQuery:(v:string)=>void;archived:boolean;onArchive:(v:boolean)=>void;items:Summary[];hasMore:boolean;more:()=>void}&Props){
+ const [editing,edit]=useState('')
  const [index,setIndex]=useState(0),search=useRef<HTMLInputElement>(null)
  useEffect(()=>{search.current?.focus()},[])
  const open=(id:string)=>{page();send('load',{id})}
@@ -43,42 +62,58 @@ export function HistoryMenu({s,send,page,query,onQuery,archived,onArchive,items,
   if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();move((index+items.length+(e.key==='ArrowUp'?-1:1))%items.length)}
   else if(e.key==='Enter'&&items[index]){e.preventDefault();open(items[index].id)}
  }}/><button class="icon" aria-label={archived?'返回最近会话':'查看归档'} title={archived?'返回最近会话':'查看归档'} onClick={()=>{onArchive(!archived);setIndex(0);search.current?.focus()}}>{archived?<History/>:<Archive/>}</button></div>
- <div class="history-scroll">{items.map((item,i)=><div id={'session-'+i} key={item.id} class={'history-row'+(i===index?' selected':'')} onMouseMove={()=>setIndex(i)}><button class="recent-item" onClick={()=>open(item.id)} title={`${item.title} · ${item.model.replace(/^cloud:/,'')} · ${stamp(item.updated)}`}><SessionIcon item={item}/><span>{item.group&&<small>{item.group} / </small>}{item.title||'新会话'}</span>{item.id===s.session.id?<Check/>:<small>{item.pending?'等待确认':item.running?'进行中':relative(item.updated)}</small>}</button><button class="icon" aria-label="会话操作" onClick={()=>send('manage',{id:item.id})}><Ellipsis/></button></div>)}
+ <div class="history-scroll">{items.map((item,i)=><div id={'session-'+i} key={item.id} class={'history-row'+(i===index?' selected':'')} onMouseMove={()=>setIndex(i)} onContextMenu={e=>{e.preventDefault();send('manage',{id:item.id})}}>
+   {editing===item.id?<TitleInput item={item} send={send} close={()=>{edit('');search.current?.focus()}}/>:<><button class="recent-item" onClick={()=>open(item.id)} aria-current={item.id===s.session.id?'true':undefined} title={`${item.title} · ${item.model.replace(/^cloud:/,'')} · ${stamp(item.updated)}`}>
+     {(item.pending||item.running||item.pinned||item.parent)&&<SessionIcon item={item}/>}
+     <span>{item.group&&<small>{item.group} / </small>}{item.title||'新会话'}</span><small>{item.pending?'等待确认':item.running?'进行中':relative(item.updated)}</small>
+   </button>
+   <div class="session-actions">
+     <button class="icon" aria-label="重命名会话" title="重命名" disabled={item.running} onClick={()=>edit(item.id)}><PencilLine/></button>
+     <button class="icon" aria-label={archived?'恢复会话':'归档会话'} title={archived?'恢复会话':'归档会话'} disabled={item.running} onClick={()=>send('archiveSession',{id:item.id,archived:!archived})}>{archived?<ArchiveRestore/>:<Archive/>}</button>
+     <button class="icon" aria-label="会话操作" title="会话操作" onClick={()=>send('manage',{id:item.id})}><Ellipsis/></button>
+   </div></>}
+ </div>)}
  {!items.length&&<p>{query?'没有找到匹配的会话':archived?'暂无归档会话':'暂无会话'}</p>}{hasMore&&<button class="line" onClick={more}>加载更多会话</button>}</div></div>
 }
 export function ToolRow({row,focus}:{row:Row;focus:boolean}){
  const to=target(row),file=!!row.tool&&/file|notebook/.test(row.tool),label=file?short(to):to
  const where=file?to.slice(0,-label.length).replace(/\/$/,''):''
- return <details id={'entry-'+row.id} tabIndex={-1} class={'tool trace'+(row.error?' failed':'')} open={!focus&&!!row.error}>
-   <summary title={to}><i class="bullet"/><span>{toolNames[row.tool||'']||row.tool}</span>{label&&<b>{label}</b>}{where&&<small>{where}</small>}<span class="spacer"/>{row.duration!=null&&<small class="duration">{row.duration<1000?`${row.duration} ms`:`${(row.duration/1000).toFixed(1)} s`}</small>}<ChevronRight/></summary>
+ return <div id={'entry-'+row.id} tabIndex={-1} class={'message step '+(row.error?'failed':'success')}>
+  <details class="tool trace" open={!focus&&!!row.error}>
+   <summary title={to}><span>{toolNames[row.tool||'']||row.tool}</span>{label&&<b>{label}</b>}{where&&<small>{where}</small>}<span class="spacer"/>{row.duration!=null&&<small class="duration">{row.duration<1000?`${row.duration} ms`:`${(row.duration/1000).toFixed(1)} s`}</small>}<ChevronRight/></summary>
    <div class="trace-output">{row.call&&<pre>{row.call}</pre>}{row.patch&&<Diff body={row.patch}/>}<pre>{row.text}</pre></div>
- </details>
+  </details>
+ </div>
 }
-export function Message({r,send,s,last,rewind}:{rewind:()=>void;r:Row;send:Send;s:PublicState;last:boolean}){
- const [copied,copy]=useState(false)
- useEffect(()=>{if(copied){const timer=setTimeout(()=>copy(false),1400);return()=>clearTimeout(timer)}},[copied])
+function Message({r,send,s,open,rewind}:{rewind:()=>void;open:boolean;r:Row;send:Send;s:PublicState}){
  if(r.role==='tool')return <ToolRow row={r} focus={s.focusMode}/>
- const assistant=r.role==='assistant'
- if(assistant&&r.calls?.length&&!r.text&&!r.error)return null
- const stats=[r.modelName,r.effort&&r.effort!=='default'?effortLabels[r.effort]+'思考':'',r.usage?`输入 ${r.usage.input_tokens} · 输出 ${r.usage.output_tokens} · 推理 ${r.usage.reasoning_tokens??0} tokens · ${usageAmount(r.usage)}`:'',stamp(r.time)].filter(Boolean).join(' · ')
- const button=(name:string,icon:preact.ComponentChildren,fn:()=>void,active=false)=><button aria-label={name} title={name} class={'icon'+(active?' active':'')} onClick={fn}>{icon}</button>
- return <article id={'entry-'+r.id} tabIndex={-1} class={'message '+r.role+(last?' last':'')}>
-  {r.role==='user'&&<h2 class="sr-only">{r.text.slice(0,180)}</h2>}<div class="message-body">
-   {!!r.labels?.length&&<div class="chips">{r.labels.map(l=><span title={l}><FileText/><span>{short(l)}</span></span>)}</div>}
-   {assistant?<Markdown body={r.text} send={send}/>:<div class="user-text">{r.text}</div>}
-   {r.error&&<div class="warning">{r.error}</div>}
-  </div>
-  <div class="actions">
-   {button('复制消息',copied?<Check/>:<Copy/>,()=>{send('copy',{id:r.id});copy(true)})}
-   {button(r.bookmark?'移除书签':'添加书签',<Bookmark/>,()=>send('bookmark',{id:r.id}),r.bookmark)}
-   {!assistant&&button('编辑并重新发送',<PencilLine/>,()=>send('edit',{id:r.id}))}
-   {button('从此处分支',<GitBranch/>,()=>send('fork',{id:r.id}))}
-   {assistant&&!r.calls?.length&&button('重试此回复',<RotateCcw/>,()=>send('retry',{id:r.id}))}
-   {!assistant&&button('回退到这里',<RotateCcw/>,rewind)}
-   {assistant&&<button class="message-info" title={stats} onClick={()=>send('usage')}>{r.modelName}{r.effort&&r.effort!=='default'?' · '+effortLabels[r.effort]:''}</button>}
-  </div>
-  {r.mode==='plan'&&assistant&&!r.partial&&!r.calls?.length&&s.plan?.id!==r.id&&<button class="link" onClick={()=>send('planDocument',{id:r.id})}>查看计划</button>}
+ if(r.role==='user')return <article id={'entry-'+r.id} tabIndex={-1} class="message user" data-transcript-message="">
+  <h3 class="sr-only">{r.text.slice(0,180)}</h3>
+  <Prompt r={r} send={send} open={open} rewind={rewind}/>
+  {r.error&&<div class="warning">{r.error}</div>}
  </article>
+ if(r.role==='system')return <aside class="meta" id={'entry-'+r.id} tabIndex={-1}>{r.text}</aside>
+ if(r.calls?.length&&!r.text&&!r.error)return null
+ return <article id={'entry-'+r.id} tabIndex={-1} class={'message step assistant'+(r.error?' failed':'')} data-assistant-message="" data-transcript-message="">
+  {r.text&&<Markdown body={r.text} send={send}/>}
+  {r.error&&<div class="warning">{r.error} <button class="link" onClick={()=>send('retry',{id:r.id})}>重试此回复</button></div>}
+  {r.mode==='plan'&&!r.partial&&!r.calls?.length&&s.plan?.id!==r.id&&<button class="link" onClick={()=>send('planDocument',{id:r.id})}>查看计划</button>}
+  {r.text&&<ResponseActions r={r} send={send}/>}
+ </article>
+}
+export function Turns({s,send,rewind,open}:{s:PublicState;send:Send;rewind:(r:Row)=>void;open?:string}){
+ // A sticky prompt must stop at the next turn, including on paged history.
+ const groups:Row[][]=[]
+ for(const row of s.rows){
+   if(row.role==='user'||!groups.length)groups.push([])
+   groups[groups.length-1].push(row)
+ }
+ const stream=!s.later&&s.stream
+ if(stream&&!groups.length)groups.push([])
+ return <>{groups.map((rows,i)=><div class="turn" key={rows[0]?.id??'stream'}>
+   {rows.map(r=><Message key={r.id} r={r} s={s} send={send} open={r.id===open} rewind={()=>rewind(r)}/>)}
+   {i===groups.length-1&&stream&&<article class="message step assistant" data-assistant-message=""><Markdown body={stream} send={send}/></article>}
+ </div>)}</>
 }
 export function Activity({s}:{s:PublicState}){
  const current=s.activity?.split(' · ')??[],action=toolNames[current[0]]

@@ -1,7 +1,7 @@
 import {test,expect,type Page} from '@playwright/test'
 import {resolve} from 'node:path'
 import type {PublicState,Action,Model} from '../src/types.ts'
-const dist=resolve(import.meta.dirname,'..','dist')
+const dist=process.env.CHAT_TEST_DIST||resolve(import.meta.dirname,'..','dist')
 const models:Model[]=Array.from({length:8},(_,i)=>({id:'catalog-'+i,name:'模型 '+i+' Long display name',efforts:i===1?[]:['low','high'],context:65536,source:'cloud',tools:true,vision:true,provider:'fixture',free:i===3,max_output:4096,input_price:0,output_price:0,cache_price:0}))
 const base:PublicState={scope:'scope',workspace:'sample',trusted:true,models,session:{id:'s',model:'cloud:catalog-0',title:'',mode:'agent',updated:12345,archived:false},profile:{user:{id:'member',email:'user@example.org'},wallet:{paid:5,free:1,checked_in:false,streak:3}},effort:'low',phase:'idle',total:0,rows:[],queue:[],changes:[],attachments:[],estimated:100,recent:[],jobs:[],toolNames:[],skillNames:[],isTab:false,focusMode:false,attachOpenFile:true,attachSelection:true,readApproved:false,cliReady:true,project:{skills:[],rules:['AGENTS.md'],agents:[{name:'review',description:'检查代码'}],commands:[{name:'notes',description:'生成发布说明'}],hooks:['Stop · test']}}
 async function state(page:Page,patch:Partial<PublicState>={}){
@@ -221,4 +221,48 @@ test('find and bookmark results jump to unloaded text and preserve draft',async(
 test('configured send and escape behavior, navigation and keyboard focus work with a draft',async({page})=>{
  await setup(page);await state(page,{useCtrlEnterToSend:true,escapeStopsGeneration:false,phase:'thinking'});const input=page.getByLabel('聊天输入框');await input.fill('first');await input.press('Enter');await expect(input).toHaveValue('first\n');expect(await actions(page,'send')).toHaveLength(0);await input.press('Control+Enter');expect(await actions(page,'send')).toHaveLength(1);await input.press('Escape');expect(await actions(page,'stop')).toHaveLength(0)
  await input.press('Meta+Alt+ArrowUp');expect((await actions(page,'prompt')).at(-1)?.direction).toBe(-1);await input.press('Control+Alt+f');expect(await actions(page,'focus')).toHaveLength(1);await expect(input).toBeVisible();await input.press('Meta+Escape');expect(await actions(page,'editorFocus')).toHaveLength(1)
+})
+
+test('classic sidebar lets the user rename inline, cancel and keep their draft',async({page})=>{
+ await setup(page);await state(page,{total:1,session:{...base.session,title:'修复登录'},rows:[{...meta,id:'1',role:'user',text:'hello'}]})
+ const draft=page.getByLabel('聊天输入框');await draft.fill('未发送')
+ const title=page.getByLabel('重命名当前会话');await title.click();const field=page.getByLabel('会话名称');await field.fill('取消');await field.press('Escape')
+ await expect(title).toHaveText('修复登录');expect(await actions(page,'renameSession')).toHaveLength(0)
+ await title.click();await field.fill('登录测试');await field.press('Enter');expect(await actions(page,'renameSession')).toEqual([{session:'s',type:'renameSession',id:'s',title:'登录测试',previous:'修复登录'}]);await expect(draft).toHaveValue('未发送');expect(await actions(page,'send')).toHaveLength(0)
+})
+test('history exposes direct rename and archive on hover, with no session switch',async({page})=>{
+ await setup(page);await state(page,{recent:[{...base.session,id:'prior',title:'历史条目'}]});await page.getByLabel('历史会话').click()
+ const row=page.locator('.history-row');await row.hover();await row.getByLabel('重命名会话').click();await row.getByLabel('会话名称').fill('新的标题');await row.getByLabel('会话名称').press('Enter')
+ expect((await actions(page,'renameSession')).at(-1)).toMatchObject({id:'prior',title:'新的标题'});await row.hover();await row.getByLabel('归档会话').click();expect((await actions(page,'archiveSession')).at(-1)).toMatchObject({id:'prior',archived:true});expect(await actions(page,'load')).toHaveLength(0)
+})
+test('prompt menus keep typed text on keyboard navigation and let users find daily models',async({page})=>{
+ await setup(page);const field=page.getByLabel('聊天输入框');await field.fill('保留');await page.locator('.mode-picker').click();await page.keyboard.press('ArrowDown');await page.keyboard.press('ArrowDown');await page.keyboard.press('Enter');expect((await actions(page,'mode')).at(-1)?.mode).toBe('edits');expect(await actions(page,'send')).toHaveLength(0)
+ await page.locator('.model-picker').click();await page.getByLabel('仅显示可用签到积分的模型').check();await expect(page.locator('.catalog-row')).toHaveCount(1);await page.getByLabel('搜索模型').press('Enter');expect((await actions(page,'model')).at(-1)?.model).toBe('cloud:catalog-3');await expect(field).toHaveValue('保留')
+})
+
+test('the entire prompt is sticky and an answer only shows copy and bookmark on hover',async({page})=>{
+ await page.setViewportSize({width:598,height:520});await setup(page)
+ const prompt={...meta,id:'question',role:'user' as const,text:'你是谁',labels:['sum.ts']}
+ const answer={...meta,id:'answer',role:'assistant' as const,effort:'xhigh' as const,text:'我是 **KinoWeft**，当前打开的是 `sum.ts`。'}
+ await state(page,{total:2,rows:[prompt,answer]})
+ const user=page.locator('#entry-question'),reply=page.locator('#entry-answer'),tools=reply.locator('[data-message-actions] button')
+ await expect(user).toHaveCSS('position','sticky');expect((await user.boundingBox())!.width).toBe(558)
+ await expect(reply).toHaveCSS('padding-left','30px');expect(await reply.evaluate(el=>getComputedStyle(el,'::before').width)).toBe('7px')
+ await expect(tools).toHaveCount(2);await expect(tools.first()).toHaveCSS('opacity','0');await expect(reply).not.toContainText('超高')
+ await user.getByText('sum.ts').click();expect((await actions(page,'openSentFile')).at(-1)).toMatchObject({id:'question',index:0})
+ await reply.hover();await expect(tools.first()).toHaveCSS('opacity','1');await reply.getByLabel('复制消息').click()
+ await expect.poll(async()=>(await actions(page,'copy')).at(-1)?.id).toBe('answer')
+ await reply.getByLabel('添加书签').click();expect((await actions(page,'bookmark')).at(-1)?.id).toBe('answer')
+ await reply.locator('p').click();await expect(reply).toHaveCSS('outline-style','none')
+})
+test('long prompts expand and collapse and tool results and streaming text share the timeline',async({page})=>{
+ await page.setViewportSize({width:320,height:650});await setup(page)
+ await state(page,{total:2,phase:'streaming',stream:'正在检查文件',rows:[{...meta,id:'long',role:'user',text:'第 1 行\n第 2 行\n第 3 行\n第 4 行\n第 5 行\n第 6 行'},{...meta,id:'read',role:'tool',text:'return a + b',tool:'read_file',call:'{"path":"sum.ts"}'}]})
+ const user=page.locator('#entry-long');await user.hover({position:{x:19,y:23}})
+ const before=(await user.boundingBox())!.height
+ await user.getByRole('button',{name:'展开更多'}).click();await expect.poll(async()=>(await user.boundingBox())!.height).toBeGreaterThan(before)
+ await user.getByRole('button',{name:'收起'}).click();await expect.poll(async()=>(await user.boundingBox())!.height).toBe(before)
+ await expect(page.locator('.step')).toHaveCount(2);await expect(page.locator('.step.assistant')).toHaveText('正在检查文件')
+ expect(await page.locator('#entry-read').evaluate(el=>getComputedStyle(el,'::after').width)).toBe('1px')
+ expect((await page.locator('.model-pill').boundingBox())!.y).toBeGreaterThan((await page.locator('.mode-picker').boundingBox())!.y)
 })

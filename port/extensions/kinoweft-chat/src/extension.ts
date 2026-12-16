@@ -403,6 +403,17 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
       case 'history':{const offset=typeof m.offset==='number'&&Number.isSafeInteger(m.offset)&&m.offset>0?Math.min(m.offset,1000000):0;const rows=this.summaries(String(m.query||''),m.archived===true,offset);this.post(f,{type:'history',session:s.id,items:rows.slice(0,50),offset,more:rows.length>50,request:m.request});break}
       case 'load':{const next=this.get(id);if(next.session.archived){if(await vscode.window.showInformationMessage('恢复并打开此会话？','恢复')!=='恢复')return;check(this.active.get(id)===next&&!f.gone,'会话已切换');next.session.archived=false;next.save()}this.show(f,next);break}
       case 'manage':await this.manage(f,id);break
+      case 'renameSession':{
+        const run=this.get(id),session=run.session
+        check(session.revision&&!run.running&&!run.queue.length,'当前会话暂时无法重命名')
+        check(session.title===m.previous,'标题已更改，请重试')
+        session.title=required(m.title,120).trim();run.save();this.post(f,{type:'refreshHistory'});break
+      }
+      case 'archiveSession':{
+        const entry=this.get(id).session
+        check(typeof m.archived==='boolean'&&entry.archived!==m.archived,'会话状态已变化')
+        await this.manage(f,id,m.archived?'归档会话':'恢复会话');break
+      }
       case 'refresh':await this.refresh();break
       case 'openWorkspace':await vscode.commands.executeCommand(this.root?'workbench.trust.manage':'workbench.action.files.openFolder');break
       case 'mode':{check(typeof m.mode==='string'&&Object.hasOwn(modes,m.mode),'未知模式');s.mode=m.mode as Mode;if(!r.running&&s.revision)r.save();else r.notify();break}
@@ -419,6 +430,13 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
           if(m.kind==='mention'&&typeof m.path==='string')this.post(f,{type:'attachFailed',session:s.id,reference:referenceName(m.path)})
           throw e
         }break
+      }
+      case 'openSentFile':{
+        const entry=item(),index=m.index
+        check(entry.message.role==='user'&&typeof index==='number'&&Number.isSafeInteger(index)&&index>=0,'无效附件')
+        const label=entry.labels?.[index]
+        check(label,'没有找到该附件')
+        await this.bridge.openFile(label.replace(/#\d+(?:-\d+)?$/,''));break
       }
       case 'openAttachment':{const a=r.attachments.find(item=>item.id===id)??this.automatic(r);check(a?.id===id,'该附件已失效');await this.bridge.openAttachment(a);break}
       case 'image':r.attach(imageAttachment(required(m.label,300),required(m.body,8_000_000)));break

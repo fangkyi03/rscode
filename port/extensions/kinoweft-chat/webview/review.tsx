@@ -1,5 +1,5 @@
-import {useEffect,useRef,useState} from 'preact/hooks'
-import {ArrowDown,ArrowUp,BookOpen,Check,ChevronDown,ChevronRight,Clock3,FileText,GitBranch,History,MessageSquarePlus,Pause,PencilLine,Play,RotateCcw,X} from 'lucide-preact'
+import {useEffect,useLayoutEffect,useRef,useState} from 'preact/hooks'
+import {ArrowDown,ArrowUp,BookOpen,Check,ChevronDown,ChevronRight,Clock3,MessageSquarePlus,Pause,PencilLine,Play,X} from 'lucide-preact'
 import {effortLabels,modelKey,modes,type PublicState,type RewindAction,type Row} from '../src/types.ts'
 
 type Props={s:PublicState;send:(type:string,data?:Record<string,unknown>)=>void}
@@ -49,17 +49,26 @@ export function Rewind({s,send,message,close}:Props&{message:Row;close:()=>void}
  const index=s.rows.findIndex(row=>row.id===message.id),turns=new Set(s.rows.slice(index).map(row=>row.turn))
  const files=new Set(s.changes.filter(c=>turns.has(c.turn)&&c.state!=='reverted').map(c=>c.path))
  const label=files.size?`恢复 ${files.size} 个文件，保留完整对话`:'没有可恢复的文件'
- const choices:[RewindAction,string,string,typeof History][]=[['code','仅回退代码',label,FileText],['fork','从这里分支','保留文件和原对话，在新会话继续',GitBranch],['both','分支并回退代码',files.size?'同时恢复之前的文件和对话':'没有可恢复的文件',RotateCcw],['session','回退会话','保留文件，将原会话移入归档',History]]
+ const choices:[RewindAction,string,string][]=[['fork','从这里分支','保留文件和原对话，在新会话继续'],['code','仅回退代码',label],['both','分支并回退代码',files.size?'同时恢复之前的文件和对话':'没有可恢复的文件'],['session','回退会话','保留文件，将原会话移入归档']]
  const ref=useRef<HTMLDivElement>(null)
- useEffect(()=>{ref.current?.querySelector<HTMLButtonElement>('.line:not(:disabled)')?.focus()},[])
- return <div class="backdrop" onClick={e=>{if(e.target===e.currentTarget)close()}}><div class="rewind" ref={ref} role="dialog" aria-modal="true" aria-label="回退到这里" onKeyDown={e=>{
+ useLayoutEffect(()=>{
+  const box=ref.current!,anchor=document.getElementById('entry-'+message.id)?.querySelector('button')
+  const place=()=>{
+   const rect=anchor?.getBoundingClientRect();if(!rect)return
+   const y=rect.bottom+4+box.offsetHeight<innerHeight?rect.bottom+4:rect.top-box.offsetHeight-4
+   box.style.top=Math.max(8,Math.min(y,innerHeight-box.offsetHeight-8))+'px'
+   box.style.right=Math.max(8,innerWidth-rect.right)+'px'
+  }
+  place();window.addEventListener('resize',place)
+  ;(box.querySelector<HTMLButtonElement>('button:enabled')??box).focus({preventScroll:true})
+  return()=>{window.removeEventListener('resize',place);anchor?.focus({preventScroll:true})}
+ },[message.id])
+ return <div class="backdrop" onClick={e=>{if(e.target===e.currentTarget)close()}}><div class="rewind" tabIndex={-1} ref={ref} role="dialog" aria-modal="true" aria-label="回退到这里" onKeyDown={e=>{
    if(!['Tab','ArrowUp','ArrowDown'].includes(e.key))return
    const buttons=[...ref.current!.querySelectorAll('button:not(:disabled)')] as HTMLButtonElement[]
    const n=buttons.indexOf(document.activeElement as HTMLButtonElement);e.preventDefault();buttons[(n+(e.key==='ArrowUp'||e.shiftKey?-1:1)+buttons.length)%buttons.length]?.focus()
  }}>
-  <div class="inline"><strong>回退到这里</strong><span class="spacer"/><button class="icon" aria-label="取消回退" onClick={close}><X/></button></div>
-  <p>{message.text||message.labels?.join('、')}</p>
-  {choices.map(([action,name,explain,Icon])=><button class="line" disabled={(!files.size&&(action==='code'||action==='both'))||s.phase!=='idle'||!!s.queue.length} key={action} onClick={()=>{close();send('rewind',{id:message.id,action})}}><Icon/><span><span>{name}</span><small>{explain}</small></span></button>)}
-  <small>{s.queue.length||s.phase!=='idle'?'请先结束任务并清空队列。':'终端命令和外部工具造成的更改无法自动回退。'}</small>
+  {choices.map(([action,name,explain])=><button title={explain} disabled={(!files.size&&(action==='code'||action==='both'))||s.phase!=='idle'||!!s.queue.length} key={action} onClick={()=>{close();send('rewind',{id:message.id,action})}}>{name}</button>)}
+  {(s.queue.length>0||s.phase!=='idle')&&<small>请先结束任务并清空队列。</small>}
  </div></div>
 }
