@@ -258,7 +258,8 @@ test('the entire prompt is sticky and an answer only shows copy and bookmark on 
 test('long prompts expand and collapse and tool results and streaming text share the timeline',async({page})=>{
  await page.setViewportSize({width:320,height:650});await setup(page)
  await state(page,{total:2,phase:'streaming',stream:'正在检查文件',rows:[{...meta,id:'long',role:'user',text:'第 1 行\n第 2 行\n第 3 行\n第 4 行\n第 5 行\n第 6 行'},{...meta,id:'read',role:'tool',text:'return a + b',tool:'read_file',call:'{"path":"sum.ts"}'}]})
- const user=page.locator('#entry-long');await user.locator('[dir=auto]').hover({position:{x:12,y:6}})
+ const user=page.locator('#entry-long');const text=(await user.locator('[dir=auto]').boundingBox())!
+ await page.mouse.move(text.x+text.width/2,text.y+12)
  const before=(await user.boundingBox())!.height
  await user.getByRole('button',{name:'展开更多'}).click();await expect.poll(async()=>(await user.boundingBox())!.height).toBeGreaterThan(before)
  await user.getByRole('button',{name:'收起'}).click();await expect.poll(async()=>(await user.boundingBox())!.height).toBe(before)
