@@ -2,7 +2,7 @@ name: Setup
 description: Toolchains, VS Code 1.150.0 in upstream/ (full tree or compile-only source) and optionally the extension host bundle.
 inputs:
   desktop-package:
-    description: Prepare macOS document associations for desktop packaging.
+    description: Prepare macOS document associations and Linux AppImage tools for desktop packaging.
     default: 'false'
   save-rust-cache:
     description: Save the Rust cache on main.
@@ -37,8 +37,19 @@ runs:
         if [[ $UPSTREAM_MODE == full ]]; then
           pkgs+=(libvulkan1 mesa-vulkan-drivers libkrb5-dev libxkbfile-dev xvfb xauth file)
         fi
-        sudo apt-get update
-        sudo apt-get install -y --no-install-recommends "${pkgs[@]}"
+        if [[ '${{ inputs.desktop-package }}' == true ]]; then
+          pkgs+=(squashfs-tools)
+        fi
+        # Mirror publication can briefly leave Packages.xz out of sync with its signed index.
+        # Refresh the entire index on retry. Never install against a partial or unverified index.
+        for attempt in 1 2 3 4; do
+          if sudo apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update; then
+            break
+          fi
+          if [[ $attempt == 4 ]]; then exit 1; fi
+          sleep $((attempt * 20))
+        done
+        sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends "${pkgs[@]}"
     - if: inputs.upstream-mode == 'full'
       uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
       with:
