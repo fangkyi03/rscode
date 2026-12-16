@@ -258,7 +258,7 @@ test('the entire prompt is sticky and an answer only shows copy and bookmark on 
 test('long prompts expand and collapse and tool results and streaming text share the timeline',async({page})=>{
  await page.setViewportSize({width:320,height:650});await setup(page)
  await state(page,{total:2,phase:'streaming',stream:'正在检查文件',rows:[{...meta,id:'long',role:'user',text:'第 1 行\n第 2 行\n第 3 行\n第 4 行\n第 5 行\n第 6 行'},{...meta,id:'read',role:'tool',text:'return a + b',tool:'read_file',call:'{"path":"sum.ts"}'}]})
- const user=page.locator('#entry-long');await user.hover({position:{x:19,y:23}})
+ const user=page.locator('#entry-long');await user.locator('[dir=auto]').hover({position:{x:12,y:6}})
  const before=(await user.boundingBox())!.height
  await user.getByRole('button',{name:'展开更多'}).click();await expect.poll(async()=>(await user.boundingBox())!.height).toBeGreaterThan(before)
  await user.getByRole('button',{name:'收起'}).click();await expect.poll(async()=>(await user.boundingBox())!.height).toBe(before)
@@ -302,4 +302,22 @@ test('slash model focuses the search and selecting the same model keeps per-turn
  await setup(page);const field=page.getByLabel('聊天输入框');await field.fill('/model');await field.press('Enter')
  const input=page.getByLabel('搜索模型');await expect(input).toBeFocused();await input.press('Enter');await expect(field).toBeFocused()
  expect(await actions(page,'model')).toHaveLength(0);expect(await actions(page,'send')).toHaveLength(0)
+})
+
+test('message times follow local days, ignore partial replies and can be hidden independently of pinning',async({page})=>{
+ await page.setViewportSize({width:290,height:670});await setup(page)
+ const time=await page.evaluate(()=>new Date(2026,8,30,23,59).getTime())
+ const rows:PublicState['rows']=[{...meta,role:'user',id:'p',time,text:'请分析这个问题'},{...meta,role:'assistant',id:'r',time:time+60000,text:'第一行很长'.repeat(20)},{...meta,role:'assistant',id:'incomplete',partial:true,time:time+70000,text:'中断的回答'}]
+ await state(page,{total:3,rows,showMessageTimestamps:true})
+ await expect(page.locator('[data-message-stamp] time')).toHaveCount(2)
+ await expect(page.locator('[data-date-divider]')).toHaveCount(2)
+ await expect(page.locator('#entry-p time')).toHaveAttribute('datetime',new Date(time).toISOString())
+ await expect(page.locator('#entry-r time')).toHaveText('00:00')
+ await page.locator('#entry-r time').hover();await expect(page.getByRole('tooltip')).toContainText('2026')
+ await state(page,{total:3,rows,showMessageTimestamps:false,pinPrompt:false})
+ await expect(page.locator('[data-message-stamp],[data-date-divider]')).toHaveCount(0)
+ await expect(page.locator('#entry-p')).toHaveCSS('position','relative')
+ const t=page.getByLabel('聊天输入框');await t.fill('/settings');await t.press('Enter')
+ await page.getByLabel('显示消息时间').check();expect((await actions(page,'setting')).at(-1)).toMatchObject({key:'showMessageTimestamps',value:true})
+ await page.getByLabel('滚动时固定提问').check();expect((await actions(page,'setting')).at(-1)).toMatchObject({key:'pinPrompt',value:true})
 })

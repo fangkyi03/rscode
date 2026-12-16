@@ -85,16 +85,28 @@ export function ToolRow({row,focus}:{row:Row;focus:boolean}){
   </details>
  </div>
 }
-function Message({r,send,s,open,rewind}:{rewind:()=>void;open:boolean;r:Row;send:Send;s:PublicState}){
+const clock=new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
+const fullTime=new Intl.DateTimeFormat('zh-CN',{dateStyle:'full',timeStyle:'medium'})
+const dayLabel=new Intl.DateTimeFormat('zh-CN',{month:'short',day:'numeric',weekday:'short'})
+const datedLabel=new Intl.DateTimeFormat('zh-CN',{year:'numeric',month:'short',day:'numeric',weekday:'short'})
+function MessageTime({time}:{time:number}){
+ const [hover,setHover]=useState(false)
+ return <div data-message-stamp=""><time dateTime={new Date(time).toISOString()} onMouseEnter={()=>setHover(true)} onMouseLeave={()=>setHover(false)}>{clock.format(time)}</time>
+  {hover&&<span role="tooltip">{fullTime.format(time)}</span>}
+ </div>
+}
+function Message({r,send,s,open,rewind,timed}:{timed:boolean;rewind:()=>void;open:boolean;r:Row;send:Send;s:PublicState}){
  if(r.role==='tool')return <ToolRow row={r} focus={s.focusMode}/>
- if(r.role==='user')return <article id={'entry-'+r.id} tabIndex={-1} class="message user" data-transcript-message="">
+ if(r.role==='user')return <article id={'entry-'+r.id} tabIndex={-1} class="message user" data-pin={s.pinPrompt!==false?"on":"off"} data-transcript-message="">
   <h3 class="sr-only">{r.text.slice(0,180)}</h3>
+  {timed&&<MessageTime time={r.time}/> }
   <Prompt r={r} send={send} open={open} rewind={rewind}/>
   {r.error&&<div class="warning">{r.error}</div>}
  </article>
  if(r.role==='system')return <aside class="meta" id={'entry-'+r.id} tabIndex={-1}>{r.text}</aside>
  if(r.calls?.length&&!r.text&&!r.error)return null
  return <article id={'entry-'+r.id} tabIndex={-1} class={'message step assistant'+(r.error?' failed':'')} data-assistant-message="" data-transcript-message="">
+  {timed&&<MessageTime time={r.time}/> }
   {r.text&&<Markdown body={r.text} send={send}/>}
   {r.error&&<div class="warning">{r.error} <button class="link" onClick={()=>send('retry',{id:r.id})}>重试此回复</button></div>}
   {r.mode==='plan'&&!r.partial&&!r.calls?.length&&s.plan?.id!==r.id&&<button class="link" onClick={()=>send('planDocument',{id:r.id})}>查看计划</button>}
@@ -104,6 +116,8 @@ function Message({r,send,s,open,rewind}:{rewind:()=>void;open:boolean;r:Row;send
 export function Turns({s,send,rewind,open}:{s:PublicState;send:Send;rewind:(r:Row)=>void;open?:string}){
  // A sticky prompt must stop at the next turn, including on paged history.
  const groups:Row[][]=[]
+ const thisYear=new Date().getFullYear()
+ let lastDay=''
  for(const row of s.rows){
    if(row.role==='user'||!groups.length)groups.push([])
    groups[groups.length-1].push(row)
@@ -111,7 +125,14 @@ export function Turns({s,send,rewind,open}:{s:PublicState;send:Send;rewind:(r:Ro
  const stream=!s.later&&s.stream
  if(stream&&!groups.length)groups.push([])
  return <>{groups.map((rows,i)=><div class="turn" key={rows[0]?.id??'stream'}>
-   {rows.map(r=><Message key={r.id} r={r} s={s} send={send} open={r.id===open} rewind={()=>rewind(r)}/>)}
+   {rows.map(r=>{
+    const timed=s.showMessageTimestamps!==false&&!r.partial&&r.time>0&&r.time<=8.64e15&&(r.role==='user'||(r.role==='assistant'&&!!r.text))
+    const date=timed?new Date(r.time):null
+    const day=date?.toDateString(),divider=date&&day!==lastDay
+    if(day)lastDay=day
+    return [divider&&<div key={'day-'+r.id} data-date-divider="">{(date.getFullYear()===thisYear?dayLabel:datedLabel).format(date)}</div>,
+      <Message key={r.id} timed={timed} r={r} s={s} send={send} open={r.id===open} rewind={()=>rewind(r)}/>]
+   })}
    {i===groups.length-1&&stream&&<article class="message step assistant" data-assistant-message=""><Markdown body={stream} send={send}/></article>}
  </div>)}</>
 }

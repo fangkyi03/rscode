@@ -532,6 +532,18 @@
           "scope": "application",
           "description": "在输入区预览并随问题发送当前选区。可在发送前移除。"
         },
+        "kinoweft.showMessageTimestamps": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "显示提问和回复的发送时间，在日期变化时显示分隔线。"
+        },
+        "kinoweft.pinPrompt": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "滚动查看回复时，在顶部固定当前轮次的提问。"
+        },
         "kinoweft.attachOpenFile": {
           "type": "boolean",
           "default": true,
