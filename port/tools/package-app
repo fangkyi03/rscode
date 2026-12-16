@@ -183,6 +183,10 @@ if (verify.exitCode === 0) {
 const size = (await Bun.$`du -sh ${out}`.text()).split('\t')[0];
 console.log(`size ${size}`);
 // With Gatekeeper assessments disabled (`spctl --master-disable`) spctl accepts any bundle: the check cannot fail.
+if (process.env.GITHUB_ACTIONS === 'true' && identity === '-' && process.env.NOTARIZE !== '1') {
+	console.log('Ad-hoc CI build. Signature integrity checked, no Developer ID or notarization.');
+	process.exit(verify.exitCode);
+}
 const status = (await Bun.$`spctl --status`.nothrow().text()).trim();
 if (status !== 'assessments enabled') {
 	console.log(`spctl -a: not assessed, Gatekeeper reports "${status}"`);

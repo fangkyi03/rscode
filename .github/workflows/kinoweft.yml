@@ -1,0 +1,92 @@
+name: KinoWeft Desktop
+on:
+  push:
+    tags: ['v[0-9]*.[0-9]*.[0-9]*.[0-9]*']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: desktop-${{ github.ref }}
+jobs:
+  package:
+    name: ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: darwin-arm64, runner: macos-26, package: app, suffix: zip }
+          - { platform: darwin-x64, runner: macos-15-intel, package: app, suffix: zip }
+          - { platform: win32-x64, runner: windows-latest, package: windows, suffix: zip }
+          - { platform: win32-arm64, runner: windows-11-arm, package: windows, suffix: zip }
+          - { platform: linux-x64, runner: ubuntu-24.04, package: linux, suffix: AppImage }
+          - { platform: linux-arm64, runner: ubuntu-24.04-arm, package: linux, suffix: AppImage }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_PROFILE_RELEASE_DEBUG: 'false'
+      CARGO_PROFILE_RELEASE_LTO: thin
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '8'
+      PRERELEASE: ${{ endsWith(github.ref, '-insider') && '1' || '' }}
+    steps:
+      - if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false && git config --global core.eol lf && git config --global core.longpaths true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y squashfs-tools file
+      - uses: ./.github/actions/setup
+        with:
+          save-rust-cache: 'false'
+          desktop-package: 'true'
+      - name: Check version against the embedded product
+        run: |
+          version=$(node -p "require('./upstream/package.json').version + '.' + require('./port/product.json').release" | tr -d '\r')
+          version="$version${PRERELEASE:+-insider}"
+          [[ $GITHUB_REF_TYPE != tag || $GITHUB_REF_NAME == "v$version" ]]
+          echo "VERSION_LABEL=$version" >> "$GITHUB_ENV"
+      - run: cargo build --release -p app -p kinoweft_ai --locked
+        working-directory: native
+      - name: Build and verify desktop package with Chat and CLI
+        run: |
+          export REF="$PWD/upstream"
+          bun port/tools/package-${{ matrix.package }}
+          file="native/target/KinoWeft-$VERSION_LABEL-${{ matrix.platform }}.${{ matrix.suffix }}"
+          test -s "$file"
+          mkdir output
+          mv "$file" output/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: desktop-${{ matrix.platform }}
+          path: output/*
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: desktop-*
+          merge-multiple: true
+          path: output
+      - name: Publish the six archives and checksums together
+        working-directory: output
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          version=${GITHUB_REF_NAME#v}
+          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+(-insider)?$ ]]
+          files=(KinoWeft-"$version"-{darwin,win32}-{arm64,x64}.zip KinoWeft-"$version"-linux-{arm64,x64}.AppImage)
+          sha256sum "${files[@]}" > SHA256SUMS
+          flags=(--latest)
+          if [[ $version == *-insider ]]; then flags=(--prerelease --latest=false); fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag "${flags[@]}" --title "KinoWeft $version" --notes 'macOS and Windows ZIP, Linux AppImage. Includes KinoWeft Chat and CLI. macOS builds are ad-hoc signed, without Apple notarization. Windows archives are unsigned. Verify downloads with SHA256SUMS.' "${files[@]}" SHA256SUMS

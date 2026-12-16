@@ -1,6 +1,9 @@
 name: Setup
 description: Toolchains, VS Code 1.150.0 in upstream/ (full tree or compile-only source) and optionally the extension host bundle.
 inputs:
+  desktop-package:
+    description: Prepare macOS document associations for desktop packaging.
+    default: 'false'
   save-rust-cache:
     description: Save the Rust cache on main.
     default: 'true'
@@ -67,6 +70,7 @@ runs:
           exit 0
         fi
         case "$RUNNER_OS-$RUNNER_ARCH" in
+          macOS-X64) zig=zig-x86_64-macos-0.17.1.tar.xz sha=9af07b20319fbd0c92ee46ad23e81d6a782b1aaea2cfb8dcbff35f1d2c7ddbb7 ;;
           macOS-ARM64) zig=zig-aarch64-macos-0.17.1.tar.xz sha=75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d ;;
           Linux-X64) zig=zig-x86_64-linux-0.17.1.tar.xz sha=3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a ;;
           Linux-ARM64) zig=zig-aarch64-linux-0.17.1.tar.xz sha=a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795 ;;
@@ -127,7 +131,7 @@ runs:
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: upstream
-        key: upstream-1.150.0-pnpm12.16.0-node24-trimmed-${{ runner.os }}-${{ runner.arch }}
+        key: upstream-1.150.0-pnpm12.16.0-node24-trimmed-${{ inputs.desktop-package == 'true' && 'desktop' || 'ci' }}-${{ runner.os }}-${{ runner.arch }}
     - name: VS Code 1.150.0
       if: inputs.upstream-mode == 'full' && steps.upstream.outputs.cache-hit != 'true'
       shell: bash
@@ -139,6 +143,9 @@ runs:
         cd upstream
         VSCODE_SKIP_NODE_VERSION_CHECK=1 npx -y pnpm@12.16.0 install
         npx -y pnpm@12.16.0 run compile
+        if [[ $RUNNER_OS == macOS && '${{ inputs.desktop-package }}' == true ]]; then
+          node build/lib/electron.ts
+        fi
         # Nothing the tests, build-exthost or the smoke run read (port/notes.md "CI"): about half of the cache.
         rm -rf .git out build/node_modules node_modules/.pnpm/{electron@,@openai+codex,@github+copilot,@anthropic-ai+claude-agent-sdk,@microsoft+copilot-sdk,foundry-local-sdk}*
     # Saved here, not in a post step, so a failing test run later in the job still keeps it.
