@@ -50,16 +50,16 @@ export async function decode(response:Response,r:Request,id:string,signal:AbortS
 }
 export class Network implements Transport {
   gateway:Gateway
-  private pending=new Map<boolean,Promise<void>>()
+  private pending=Promise.resolve()
   constructor(gateway:Gateway){this.gateway=gateway}
   async chat(r:Request,signal:AbortSignal,delta:(s:string)=>void){
     signal.throwIfAborted()
-    // D1 enforces one reservation per wallet. Concurrent tabs and child sessions share the same queue.
-    const key=r.model.free,prev=this.pending.get(key)??Promise.resolve()
+    // Any model can use the paid wallet, so wait for the preceding reservation to settle.
+    const prev=this.pending
     let release!:()=>void
-    const next=new Promise<void>(resolve=>{release=resolve});this.pending.set(key,next)
+    this.pending=new Promise<void>(resolve=>{release=resolve})
     try{await prev;signal.throwIfAborted();return await this.stream(r,signal,delta)}
-    finally{release();if(this.pending.get(key)===next)this.pending.delete(key)}
+    finally{release()}
   }
   private async stream(r:Request,signal:AbortSignal,delta:(s:string)=>void){
     signal.throwIfAborted();const id=randomUUID(),body=cloudBody(r,id)

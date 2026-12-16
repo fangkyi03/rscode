@@ -17,7 +17,7 @@ export function ModelMenu({s,send,close,effort}:Props){
    if(e.key==='ArrowUp'||e.key==='ArrowDown'){e.preventDefault();move((index+list.length+(e.key==='ArrowDown'?1:-1))%list.length)}else if(e.key==='Enter'&&list[index]){e.preventDefault();choose(list[index])}
  }}/><button class="icon" aria-label="刷新模型" disabled={s.loading} onClick={()=>send('refresh')}><RefreshCw class={s.loading?'spin':''}/></button></div>
  <div class="catalog">
- {list.map((m,i)=><button id={`model-${i}`} key={m.id} title={[m.id,m.provider,m.context+' tokens',m.tools?'支持工具':'',m.vision?'支持图片':'',m.free?'免费积分':'付费积分'].filter(Boolean).join(' · ')} class={'catalog-row'+(index===i?' selected':'')} onMouseMove={()=>{if(i!==index)move(i)}} onClick={()=>choose(m)}><span>{m.name}</span>{m.free&&<small class="free-label">免费</small>}<small>{Math.round(m.context/1024)}k</small>{modelKey(m)===s.session.model?<Check/>:<i/>}</button>)}
+ {list.map((m,i)=><button id={`model-${i}`} key={m.id} title={[m.id,m.provider,m.context+' tokens',m.tools?'支持工具':'',m.vision?'支持图片':'',`每百万 token 输入 ¥${m.input_price} / 输出 ¥${m.output_price} / 缓存 ¥${m.cache_price}`,m.free?'优先使用充值余额，余额不足时可用签到积分':'仅充值余额'].filter(Boolean).join(' · ')} class={'catalog-row'+(index===i?' selected':'')} onMouseMove={()=>{if(i!==index)move(i)}} onClick={()=>choose(m)}><span>{m.name}</span>{m.free&&<small class="free-label">可用积分</small>}<small>{Math.round(m.context/1024)}k</small>{modelKey(m)===s.session.model?<Check/>:<i/>}</button>)}
  {!list.length&&<p>{s.loading?'正在获取模型…':query?'没有匹配的模型':s.cloudError||'后台尚未启用对话模型'}</p>}
  </div>
  <div class="model-options">

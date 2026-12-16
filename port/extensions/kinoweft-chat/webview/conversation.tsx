@@ -1,6 +1,6 @@
 import {useState, useRef, useEffect} from 'preact/hooks'
 import {Archive, Bookmark, Check, ChevronRight, CircleDot, Copy, Ellipsis, FileText, Folder, GitBranch, History, LoaderCircle, MessageSquare, PencilLine, Pin, RotateCcw, Search} from 'lucide-preact'
-import {effortLabels, type PublicState, type Row, type Summary} from '../src/types.ts'
+import {usageAmount,effortLabels, type PublicState, type Row, type Summary} from '../src/types.ts'
 import {Diff, Markdown} from './markdown.tsx'
 
 type Send=(type:string,data?:Record<string,unknown>)=>void
@@ -60,7 +60,7 @@ export function Message({r,send,s,last,rewind}:{rewind:()=>void;r:Row;send:Send;
  if(r.role==='tool')return <ToolRow row={r} focus={s.focusMode}/>
  const assistant=r.role==='assistant'
  if(assistant&&r.calls?.length&&!r.text&&!r.error)return null
- const stats=[r.modelName,r.effort&&r.effort!=='default'?effortLabels[r.effort]+'思考':'',r.usage?`输入 ${r.usage.input_tokens} · 输出 ${r.usage.output_tokens} · 推理 ${r.usage.reasoning_tokens??0} tokens · ${r.usage.points} 分`:'',stamp(r.time)].filter(Boolean).join(' · ')
+ const stats=[r.modelName,r.effort&&r.effort!=='default'?effortLabels[r.effort]+'思考':'',r.usage?`输入 ${r.usage.input_tokens} · 输出 ${r.usage.output_tokens} · 推理 ${r.usage.reasoning_tokens??0} tokens · ${usageAmount(r.usage)}`:'',stamp(r.time)].filter(Boolean).join(' · ')
  const button=(name:string,icon:preact.ComponentChildren,fn:()=>void,active=false)=><button aria-label={name} title={name} class={'icon'+(active?' active':'')} onClick={fn}>{icon}</button>
  return <article id={'entry-'+r.id} tabIndex={-1} class={'message '+r.role+(last?' last':'')}>
   {r.role==='user'&&<h2 class="sr-only">{r.text.slice(0,180)}</h2>}<div class="message-body">

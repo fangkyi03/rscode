@@ -11,6 +11,10 @@ export type Call={id:string; name:string; arguments:Data; signature?:string}
 export type Tool={name:string; description:string; parameters:Data}
 export type Message={role:'system'|'assistant'|'user'|'tool'; content:string; images?:string[]; tool_calls?:Call[]; name?:string; tool_call_id?:string}
 export type Usage={input_tokens:number;output_tokens:number;reasoning_tokens?:number;points:number;wallet:string}
+export function usageAmount(usage:Usage){
+  return usage.wallet==='paid'?`¥${usage.points}`:`${usage.points} 积分`
+}
+export type SessionUsage=Omit<Usage,'points'|'wallet'>&{paid:number;free:number}
 export type Receipt=Usage & {id:string;model:string;status:string;created_at:number}
 export type Attachment={id:string;reference?:string;label:string;kind:'image'|'text'|'path'|'selection'|'folder'|'terminal'|'tabs'|'diagnostics'|'skill'|'agent'|'command'|'rule'|'memory';body:string;path?:string}
 export type Chip=Omit<Attachment,'body'> & {preview?:string}
@@ -37,7 +41,7 @@ export type PublicState={
   auth?:AuthState;localLogin?:boolean;
   scope:string;workspace:string;trusted:boolean;profile?:Profile;models:Model[];loading?:boolean;authBusy?:boolean;
   session:Summary;effort:Effort;rows:Row[];total:number;phase:Phase;activity?:string;plan?:PlanReview;queuePaused?:boolean;queue:{id:string;text:string;labels:string[];model?:string;mode?:Mode;effort?:Effort}[];changes:Change[];pending?:Approval;
-  attachments:Chip[];automatic?:Chip;usage?:Usage;estimated:number;error?:string;notice?:string;recent:Summary[];jobs:Job[];toolNames:string[];skillNames:string[];
+  attachments:Chip[];automatic?:Chip;usage?:SessionUsage;estimated:number;error?:string;notice?:string;recent:Summary[];jobs:Job[];toolNames:string[];skillNames:string[];
   project?:ProjectInfo;memory?:string;usingMemory?:boolean;rules?:string[];todos?:Todo[];hookEnabled?:boolean;cliReady?:boolean;sideAnswer?:string;stream?:string;streamModel?:string;isTab:boolean;focusMode:boolean;attachOpenFile:boolean;attachSelection:boolean;readApproved:boolean;cloudError?:string;
 }
 export type Action={type:string;session?:string;[key:string]:unknown}

@@ -33,7 +33,7 @@ export function Account({s,send,page}:Props){
  const profile=s.profile
  if(!profile)return null
  return <section class="settings account"><h3>{profile.user.email}</h3><div class="line"><UserRound/><span><small>与本机 KinoWeft CLI 共享登录</small></span></div>
- <div class="balances"><span>免费积分<strong>{profile.wallet.free}</strong></span><span>付费积分<strong>{profile.wallet.paid}</strong></span></div>
+ <div class="balances"><span>免费积分<strong>{profile.wallet.free}</strong></span><span>充值余额（元）<strong>{profile.wallet.paid}</strong></span></div>
  <button class="line" disabled={profile.wallet.checked_in} onClick={()=>send('checkin')}><CheckCheck/>{profile.wallet.checked_in?'今日已签到':'签到领积分'} · 连续 {profile.wallet.streak} 天</button>
  <button class="line" onClick={()=>send('usage')}><Clock3/>用量明细</button><button class="line" onClick={()=>send('dashboard',{page:'pricing'})}><ArrowUpRight/>查看价格与充值</button><button class="line" onClick={()=>send('dashboard')}><UserRound/>账户中心与设备管理</button><button class="line" onClick={()=>page('login')}><UserRoundPlus/>切换账号</button><button class="line" onClick={()=>page('logout')}><LogOut/>退出登录</button></section>
 }

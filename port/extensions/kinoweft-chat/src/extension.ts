@@ -16,7 +16,7 @@ import {Jobs,bundledCli} from './processes.ts'
 import {Conversation,type Services} from './session.ts'
 import {estimate,sessionUsage} from './turn.ts'
 import {imageAttachment} from './files.ts'
-import {check,err,effortFor,preferredEffort,modelKey,modes,required,isData,type Mode,type Session,type Action,type PublicState,type Model,type Profile,type Summary,type Attachment,type Approval,type PlanReview} from './types.ts'
+import {usageAmount,check,err,effortFor,preferredEffort,modelKey,modes,required,isData,type Mode,type Session,type Action,type PublicState,type Model,type Profile,type Summary,type Attachment,type Approval,type PlanReview} from './types.ts'
 const viewType='kinoweft.session'
 declare const KINOWEFT_SERVICE:string
 const mainView='kinoweft.chat'
@@ -534,7 +534,7 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
       }
       case 'logout':await this.signOut(f);break
       case 'checkin':{const profile=this.profile;check(profile,'请先登录');const result=await this.transport.gateway.checkin();if(profile===this.profile){profile.wallet=result.wallet;this.broadcast();this.tip(f,`已签到，获得 ${result.awarded} 积分`)}break}
-      case 'usage':{const items=await this.transport.gateway.usage();await this.bridge.markdown('用量明细',items.map(t=>`- ${new Date(t.created_at*1000).toLocaleString()} · ${t.model} · 输入 ${t.input_tokens} / 输出 ${t.output_tokens} · ${t.points} 分 · ${t.status}`).join('\n')||'暂无用量');break}
+      case 'usage':{const items=await this.transport.gateway.usage();await this.bridge.markdown('用量明细',items.map(t=>`- ${new Date(t.created_at*1000).toLocaleString()} · ${t.model} · 输入 ${t.input_tokens} / 输出 ${t.output_tokens} · ${usageAmount(t)} · ${t.status}`).join('\n')||'暂无用量');break}
       case 'dashboard':{const target=m.page==='pricing'?'/pricing':'/dashboard';await vscode.env.openExternal(vscode.Uri.parse(this.transport.gateway.origin+target));break}
       case 'setting':{check(m.key==='attachSelection'||m.key==='attachOpenFile'||m.key==='useCtrlEnterToSend'||m.key==='escapeStopsGeneration'||m.key==='enableNewConversationShortcut'||m.key==='enableReopenClosedSessionShortcut','无效设置');await vscode.workspace.getConfiguration('kinoweft').update(m.key,m.value===true,vscode.ConfigurationTarget.Global);this.broadcast();break}
     }

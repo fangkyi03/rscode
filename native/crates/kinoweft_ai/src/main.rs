@@ -103,9 +103,9 @@ fn list(models: &[Model]) {
             clean(&m.id),
             clean(&m.name),
             if m.free {
-                "免费积分"
+                "余额优先，可用签到积分"
             } else {
-                "付费积分"
+                "仅充值余额"
             },
             m.context,
             if m.tools { " · 工具" } else { "" },
@@ -131,7 +131,7 @@ fn account(client: &Client, command: &str) -> Result<()> {
         "account" => {
             let p = client.profile()?;
             println!(
-                "{} · 免费 {} 分 · 付费 {} 分 · 连续 {} 天",
+                "{} · 免费 {} 分 · 充值余额 {} 元 · 连续 {} 天",
                 clean(&p.user.email),
                 p.wallet.free,
                 p.wallet.paid,
@@ -141,12 +141,17 @@ fn account(client: &Client, command: &str) -> Result<()> {
         "usage" => {
             for r in client.usage()? {
                 println!(
-                    "{}  {}  {} / {} tokens  {} 分  {}",
+                    "{}  {}  {} / {} tokens  {} {}  {}",
                     r.created_at,
                     clean(&r.model),
                     r.usage.input_tokens,
                     r.usage.output_tokens,
                     r.usage.points,
+                    if r.usage.wallet == "paid" {
+                        "元"
+                    } else {
+                        "积分"
+                    },
                     clean(&r.status)
                 )
             }

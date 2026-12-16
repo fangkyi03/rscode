@@ -1,6 +1,6 @@
 import {runHooks} from './project.ts'
 import {randomUUID} from 'node:crypto'
-import {check,err,effortFor,modelKey,MAX_BYTES,type Entry,type Model,type Message,type Tool,type Prompt,type Session,type Mode,type Usage} from './types.ts'
+import {check,err,effortFor,modelKey,MAX_BYTES,type Entry,type Model,type Message,type Tool,type Prompt,type Session,type Mode,type SessionUsage} from './types.ts'
 import {invoke,tools,type Environment} from './tools.ts'
 import type {Transport} from './protocol.ts'
 import type {History} from './history.ts'
@@ -66,9 +66,17 @@ export function fit(entries:Entry[],model:Model,systemText:string,schemas:Tool[]
   }
   return {messages:[sys,...older.flat(),...newest],limit,omitted:groups.length-older.length}
 }
-export function sessionUsage(entries:Entry[]):Usage|undefined{
-  let total:Usage|undefined
-  for(const e of entries)if(e.usage){total??={input_tokens:0,output_tokens:0,points:0,wallet:e.usage.wallet};total.input_tokens+=e.usage.input_tokens;total.output_tokens+=e.usage.output_tokens;total.reasoning_tokens=(total.reasoning_tokens??0)+(e.usage.reasoning_tokens??0);total.points+=e.usage.points}
+export function sessionUsage(entries:Entry[]):SessionUsage|undefined{
+  let total:SessionUsage|undefined
+  for(const {usage} of entries){
+    if(!usage)continue
+    total??={input_tokens:0,output_tokens:0,paid:0,free:0}
+    total.input_tokens+=usage.input_tokens
+    total.output_tokens+=usage.output_tokens
+    total.reasoning_tokens=(total.reasoning_tokens??0)+(usage.reasoning_tokens??0)
+    if(usage.wallet==='paid'||usage.wallet==='free')total[usage.wallet]+=Math.round(usage.points*1e6)
+  }
+  if(total){total.paid/=1e6;total.free/=1e6}
   return total
 }
 export interface Hooks {delta:(s:string)=>void;save:()=>void;phase:(text:string,kind:'thinking'|'tool')=>void;omitted:(n:number)=>void}

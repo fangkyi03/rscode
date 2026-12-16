@@ -115,11 +115,11 @@ test('delegation isolates the child transcript, applies plan restrictions and re
  env.approve=async()=>({approved:true});const result=await start('review');assert.match(result,/Reviewed/);assert.equal(child.session.parent,session.id);assert.equal(0,parent.session.entries.length);assert.equal(registry.list(session.id)[0].state,'done');assert.equal(db.load(child.session.id).entries.length,2)
  await assert.rejects(registry.start(child,env,{agent:'review',prompt},[model],agents,s=>new Conversation(s,svc)),/再创建/);registry.clear()
 })
-test('multiple tabs queue requests per wallet, with separate free and paid lanes',async()=>{
+test('multiple tabs serialize all requests because any model may debit the paid wallet',async()=>{
  let count=0,peak=0
  const network=new Network({async request(_path:string,body:Record<string,unknown>){count++;peak=Math.max(peak,count);await wait(30);count--;return new Response([{type:'start',model:body.model,request_id:body.request_id},{type:'delta',text:'ok'},{type:'done',reason:'stop'}].map(e=>'data: '+JSON.stringify(e)+'\n\n').join(''),{headers:{'content-type':'text/event-stream'}})}} as any)
  const send=(free=false)=>network.chat({model:{...model,free},messages:[],tools:[],effort:'default',limit:10},new AbortController().signal,()=>{})
- await Promise.all([send(),send(),send()]);assert.equal(peak,1);await Promise.all([send(),send(true)]);assert.equal(peak,2)
+ await Promise.all([send(),send(),send()]);assert.equal(peak,1);await Promise.all([send(),send(true)]);assert.equal(peak,1)
 })
 
 test('parallel parent and child requests share one fixed-point spending cap',async()=>{

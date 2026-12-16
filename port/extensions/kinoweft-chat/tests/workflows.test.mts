@@ -157,3 +157,12 @@ test('transcript search finds early bookmarks across pages, hides attachment bod
 test('maximum effort stays in the selected conversation and does not become a new model preference',async()=>{
  const {preferredEffort}=await import('../src/types.ts');const maxModel={...model,efforts:[...model.efforts!,'max' as const]};assert.equal(preferredEffort(maxModel,'max','low'),'low');assert.equal(preferredEffort(maxModel,'high','low'),'high');assert.equal(preferredEffort(maxModel,'max','max'),'default');assert.equal(preferredEffort(maxModel,undefined,'high'),'high')
 })
+
+test('session totals keep CNY and daily credits separate when a model changes wallet',async()=>{
+  const {sessionUsage}=await import('../src/turn.ts')
+  const {usageAmount}=await import('../src/types.ts')
+  const entries=[['free',23],['paid',0.1],['paid',0.2]].map(([wallet,points])=>({usage:{wallet,points,input_tokens:1,output_tokens:2}})) as import('../src/types.ts').Entry[]
+  assert.equal(usageAmount(entries[0].usage!),'23 积分')
+  assert.equal(usageAmount(entries[1].usage!),'¥0.1')
+  assert.deepEqual(sessionUsage(entries),{free:23,paid:0.3,input_tokens:3,output_tokens:6,reasoning_tokens:0})
+})
