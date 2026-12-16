@@ -79,6 +79,7 @@ pub(crate) mod extension_bisect;
 pub(crate) mod extension_management;
 pub(crate) mod extension_host_restart;
 mod user_data_profile;
+mod kino_chat;
 mod profiles_editor_view;
 mod icon_label;
 mod icon_select_box;
@@ -337,6 +338,7 @@ const ACTIVITY_ITEM_GROUP: &str = "activity-item";
 const TITLE_BAR_TOOLBARS: [&str; 3] = [COMMAND_CENTER, update_title_bar::TOOLBAR, TITLE_ACTIONS];
 
 pub struct Workbench {
+    kino: Box<kino_chat::Chat>,
     pub theme: Theme,
     /// The contributed color themes the theme picker offers.
     pub color_themes: Vec<ColorThemeEntry>,
@@ -817,6 +819,7 @@ impl Workbench {
     pub fn new(theme: Theme, app_root: PathBuf, workspace: Option<Workspace>, languages: Languages, settings: Arc<Mutex<Settings>>, host: HostSync, cx: &mut Context<Self>) -> Self {
         let accessibility = accessibility::AccessibilityState::new(&app_root, cx);
         let mut workbench = Workbench {
+            kino: Box::new(kino_chat::Chat::new(cx)),
             theme,
             color_themes: Vec::new(),
             extensions: Vec::new(),
@@ -1096,6 +1099,7 @@ impl Workbench {
         workbench.register_editor_status_commands();
         workbench.register_status_bar_focus_commands();
         workbench.register_title_bar_actions();
+        workbench.register_kino_chat();
         workbench.register_explorer_actions();
         workbench.register_explorer_keyboard_commands();
         workbench.register_explorer_find_commands();
@@ -1615,6 +1619,13 @@ impl Workbench {
             }
         }
         actions.extend(editor_action_items);
+        if !auxiliary {
+            let command = "kinoweft.toggleChat";
+            let action = self.icon("comment-discussion", 24., 16., foreground).id(command).role(gpui::Role::Button).cursor_pointer()
+                .on_click(cx.listener(move |workbench, _, window, cx| drop(workbench.execute_command(command, Vec::new(), window, cx))))
+                .child(self.action_hover("KinoWeft Chat", command, HoverOptions::instant()));
+            actions.push(title_item(actions_bar, command, action, cx));
+        }
         if !auxiliary && layout_control_enabled {
             for (name, title, command) in layout_actions.into_iter().filter(|(_, _, command)| !editor_actions || *command != "workbench.action.customizeLayout") {
                 let action = self.icon(name, 22., 16., foreground)

@@ -443,6 +443,7 @@ impl Workbench {
     /// other tooltip and the toolbar's `highlightToggledItems` background), then Hide Secondary Side Bar while
     /// `workbench.activityBar.location` is `default`.
     pub(super) fn auxiliary_bar_part(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        if self.kino.open { return self.kino_panel(window, cx); }
         let maximized = self.is_auxiliary_bar_maximized();
         let maximize_title = if maximized { "Restore Secondary Side Bar" } else { "Maximize Secondary Side Bar" };
         let mut actions = vec![("screen-full", maximize_title, "workbench.action.toggleMaximizedAuxiliaryBar", maximized)];
