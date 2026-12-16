@@ -33,3 +33,18 @@ test('inactive archive excludes unread, active, grouped, pinned, and plans await
  db.archiveInactive(0,[current.id],Date.now()+20*86400000);assert.equal(db.search('',true).length,0)
  db.archiveInactive(14,[current.id],Date.now()+20*86400000);assert.deepEqual(db.search('',true).map(s=>s.id),[idle.id]);assert.equal(db.load(idle.id).archived,true)
 })
+
+test('prompt recall is bound to a valid cursor, omits synthetic turns and never includes attached file bodies',async()=>{
+ const {previousQuestion}=await import('../src/history.ts')
+ const meta={turn:'turn',time:1,model:'model',modelName:'model',mode:'agent' as const}
+ const entries:import('../src/types.ts').Entry[]=[
+  {...meta,id:'a',message:{role:'user',content:'    第一问   '}},
+  {...meta,id:'b',message:{role:'user',content:'conversation summary'},compact:true},
+  {...meta,id:'c',message:{role:'assistant',content:'answer'}},
+  {...meta,id:'d',message:{role:'user',content:'file body'},prompt:'  '},
+  {...meta,id:'e',message:{role:'user',content:'file body'},prompt:'第二问'},
+ ]
+ assert.deepEqual(previousQuestion(entries,''),{id:'e',text:'第二问'})
+ assert.deepEqual(previousQuestion(entries,'e'),{id:'a',text:'第一问'})
+ assert.equal(previousQuestion(entries,'a'),undefined);assert.equal(previousQuestion(entries,'gone'),undefined)
+})

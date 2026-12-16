@@ -37,7 +37,7 @@ export type Prompt={text:string;attachments:Attachment[];mode:Mode;model:string;
 export type Phase='idle'|'thinking'|'streaming'|'approval'|'tool'|'stopping'
 export type AuthState={stage:'restoring'|'signedOut'|'opening'|'waiting'|'exchanging'|'expired'|'offline'|'signedIn'|'signingOut';error?:string;attempt?:string;opened?:boolean;canCopy?:boolean}
 export type PublicState={
-  showMessageTimestamps?:boolean;pinPrompt?:boolean;earlier?:boolean;later?:boolean;useCtrlEnterToSend?:boolean;escapeStopsGeneration?:boolean;enableNewConversationShortcut?:boolean;enableReopenClosedSessionShortcut?:boolean;
+  scrollToBottomOnSend?:boolean;contextUsageThreshold?:number;showMessageTimestamps?:boolean;pinPrompt?:boolean;earlier?:boolean;later?:boolean;useCtrlEnterToSend?:boolean;escapeStopsGeneration?:boolean;enableNewConversationShortcut?:boolean;enableReopenClosedSessionShortcut?:boolean;
   auth?:AuthState;localLogin?:boolean;
   scope:string;workspace:string;trusted:boolean;profile?:Profile;models:Model[];loading?:boolean;authBusy?:boolean;
   session:Summary;effort:Effort;rows:Row[];total:number;phase:Phase;activity?:string;plan?:PlanReview;queuePaused?:boolean;queue:{id:string;text:string;labels:string[];model?:string;mode?:Mode;effort?:Effort}[];changes:Change[];pending?:Approval;

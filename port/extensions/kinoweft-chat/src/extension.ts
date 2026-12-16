@@ -8,7 +8,7 @@ import {definitionAttachment,emptyProject,projectRule,type Catalog} from './proj
 import {Gateway,type LoginHandle} from './auth.ts'
 import {DeviceBridge,LoginError,watchLogin} from './credentials.ts'
 import type {AuthState} from './types.ts'
-import {History,branch,compact,exportText,newSession,adjacentPrompt,messagePage,findMessages,scopeKey,summary} from './history.ts'
+import {History,branch,compact,exportText,newSession,previousQuestion,adjacentPrompt,messagePage,findMessages,scopeKey,summary} from './history.ts'
 import {referenceName,hasReference} from './references.ts'
 import {Network} from './protocol.ts'
 import {Editor,chip,setting} from './editor.ts'
@@ -178,7 +178,7 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
   private push(f:Frame){
     if(!f.ready||f.gone||this.disposed)return
     const r=f.run,s=r.session,auto=this.automatic(r),latest=s.entries.findLast(e=>e.usage)?.usage
-    const state:PublicState={auth:this.auth,localLogin:this.transport.gateway.localLogin,project:this.project.info,memory:this.trusted?this.memory:'',usingMemory:r.usingMemory,rules:r.rules.map(a=>a.label),todos:r.todos,hookEnabled:r.hookEnabled,cliReady:this.cliReady,scope:this.history.scope,workspace:path.basename(this.root),trusted:this.trusted,models:this.models,loading:this.loading,authBusy:!!this.login,profile:this.profile,session:summary(s),effort:s.effort,...messagePage(s.entries,f.at),showMessageTimestamps:setting('showMessageTimestamps',true),pinPrompt:setting('pinPrompt',true),useCtrlEnterToSend:setting('useCtrlEnterToSend',false),escapeStopsGeneration:setting('escapeStopsGeneration',true),enableNewConversationShortcut:setting('enableNewConversationShortcut',false),enableReopenClosedSessionShortcut:setting('enableReopenClosedSessionShortcut',true),total:s.entries.length,activity:r.activity,phase:r.phase,stream:r.stream,streamModel:r.streamModel,changes:r.changes,pending:r.pending?{...r.pending,proposal:undefined}:undefined,plan:r.session.plan,queuePaused:r.queuePaused,queue:r.queue.map(q=>({id:q.id,text:q.prompt.text,mode:q.prompt.mode,model:q.prompt.model,effort:q.prompt.effort,labels:q.prompt.attachments.map(a=>a.label)})),automatic:auto?chip(auto):undefined,attachments:r.attachments.map(chip),usage:sessionUsage(s.entries),estimated:latest?latest.input_tokens+latest.output_tokens:estimate(r.stream),error:r.error,notice:r.notice,recent:!s.entries.length&&this.profile?this.history.search('',false,0,6).map(m=>({...m,running:this.active.get(m.id)?.running,pending:!!(this.active.get(m.id)?.pending||this.active.get(m.id)?.session.plan||m.pending)})):[],jobs:[...this.delegation.list(s.id),...this.jobs.list(s.id)],toolNames:this.configured,skillNames:this.project.info.skills.map(v=>v.name),sideAnswer:r.sideAnswer,isTab:!!f.panel,focusMode:this.focusMode,attachOpenFile:setting('attachOpenFile',true),attachSelection:setting('attachSelection',true),readApproved:r.readApproved,cloudError:this.cloudError}
+    const state:PublicState={auth:this.auth,localLogin:this.transport.gateway.localLogin,project:this.project.info,memory:this.trusted?this.memory:'',usingMemory:r.usingMemory,rules:r.rules.map(a=>a.label),todos:r.todos,hookEnabled:r.hookEnabled,cliReady:this.cliReady,scope:this.history.scope,workspace:path.basename(this.root),trusted:this.trusted,models:this.models,loading:this.loading,authBusy:!!this.login,profile:this.profile,session:summary(s),effort:s.effort,...messagePage(s.entries,f.at),scrollToBottomOnSend:setting('scrollToBottomOnSend',true),contextUsageThreshold:setting('contextUsageThreshold',50),showMessageTimestamps:setting('showMessageTimestamps',true),pinPrompt:setting('pinPrompt',true),useCtrlEnterToSend:setting('useCtrlEnterToSend',false),escapeStopsGeneration:setting('escapeStopsGeneration',true),enableNewConversationShortcut:setting('enableNewConversationShortcut',false),enableReopenClosedSessionShortcut:setting('enableReopenClosedSessionShortcut',true),total:s.entries.length,activity:r.activity,phase:r.phase,stream:r.stream,streamModel:r.streamModel,changes:r.changes,pending:r.pending?{...r.pending,proposal:undefined}:undefined,plan:r.session.plan,queuePaused:r.queuePaused,queue:r.queue.map(q=>({id:q.id,text:q.prompt.text,mode:q.prompt.mode,model:q.prompt.model,effort:q.prompt.effort,labels:q.prompt.attachments.map(a=>a.label)})),automatic:auto?chip(auto):undefined,attachments:r.attachments.map(chip),usage:sessionUsage(s.entries),estimated:latest?latest.input_tokens+latest.output_tokens:estimate(r.stream),error:r.error,notice:r.notice,recent:!s.entries.length&&this.profile?this.history.search('',false,0,6).map(m=>({...m,running:this.active.get(m.id)?.running,pending:!!(this.active.get(m.id)?.pending||this.active.get(m.id)?.session.plan||m.pending)})):[],jobs:[...this.delegation.list(s.id),...this.jobs.list(s.id)],toolNames:this.configured,skillNames:this.project.info.skills.map(v=>v.name),sideAnswer:r.sideAnswer,isTab:!!f.panel,focusMode:this.focusMode,attachOpenFile:setting('attachOpenFile',true),attachSelection:setting('attachSelection',true),readApproved:r.readApproved,cloudError:this.cloudError}
     if(f.panel)f.panel.title=s.title||'KinoWeft Chat'
     this.post(f,{type:'state',state})
   }
@@ -504,6 +504,7 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
         const offset=typeof m.offset==='number'&&Number.isSafeInteger(m.offset)&&m.offset>0?m.offset:0
         this.post(f,{type:'matches',session:s.id,request:m.request,offset,...findMessages(s.entries,String(m.query||''),m.bookmarks===true,offset)});break
       }
+      case 'recall':this.post(f,{type:'recall',session:s.id,request:m.request,item:previousQuestion(s.entries,id)});break
       case 'earlier':case 'later':case 'latest':case 'jump':case 'prompt':{
         const target=m.type==='prompt'?adjacentPrompt(s.entries,id,m.direction===-1?-1:1):m.type==='jump'?item():undefined
         if(!target&&m.type==='prompt'){this.tip(f,m.direction===-1?'已到第一条提问':'已到最后一条提问');break}
@@ -525,7 +526,7 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
         else next.submit({text:user.prompt??user.message.content,attachments:[],mode:s.mode,model:s.model,effort:s.effort,retry:user});break
       }
       case 'export':{const u=await vscode.window.showSaveDialog({title:'导出会话',filters:{Markdown:['md']},defaultUri:vscode.Uri.file(path.join(this.root||this.ctx.globalStorageUri.fsPath,'KinoWeft.md'))});if(u)await vscode.workspace.fs.writeFile(u,Buffer.from(exportText(s)));break}
-      case 'focus':this.focusMode=!this.focusMode;void this.ctx.globalState.update('focusMode',this.focusMode);this.broadcast();break
+      case 'focus':this.focusMode=typeof m.value==='boolean'?m.value:!this.focusMode;void this.ctx.globalState.update('focusMode',this.focusMode);this.broadcast();break
       case 'diff':case 'openFile':{const edit=this.history.edits(s.id).find(x=>x.id===id);check(edit,'找不到该更改');if(m.type==='diff')await this.bridge.preview(edit);else await this.bridge.openFile(edit.path);break}
       case 'preview':{const proposal=r.pending;check(proposal?.proposal&&proposal.id===id,'尚无更改预览或已过期');await this.bridge.proposed(r);break}
       case 'planDocument':{
@@ -555,7 +556,12 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
       case 'checkin':{const profile=this.profile;check(profile,'请先登录');const result=await this.transport.gateway.checkin();if(profile===this.profile){profile.wallet=result.wallet;this.broadcast();this.tip(f,`已签到，获得 ${result.awarded} 积分`)}break}
       case 'usage':{const items=await this.transport.gateway.usage();await this.bridge.markdown('用量明细',items.map(t=>`- ${new Date(t.created_at*1000).toLocaleString()} · ${t.model} · 输入 ${t.input_tokens} / 输出 ${t.output_tokens} · ${usageAmount(t)} · ${t.status}`).join('\n')||'暂无用量');break}
       case 'dashboard':{const target=m.page==='pricing'?'/pricing':'/dashboard';await vscode.env.openExternal(vscode.Uri.parse(this.transport.gateway.origin+target));break}
-      case 'setting':{check(m.key==='showMessageTimestamps'||m.key==='pinPrompt'||m.key==='attachSelection'||m.key==='attachOpenFile'||m.key==='useCtrlEnterToSend'||m.key==='escapeStopsGeneration'||m.key==='enableNewConversationShortcut'||m.key==='enableReopenClosedSessionShortcut','无效设置');await vscode.workspace.getConfiguration('kinoweft').update(m.key,m.value===true,vscode.ConfigurationTarget.Global);this.broadcast();break}
+      case 'setting':{
+        if(m.key==='contextUsageThreshold'){
+          check(typeof m.value==='number'&&m.value>=0&&m.value<=100,'请填写 0 到 100 的百分比')
+          await vscode.workspace.getConfiguration('kinoweft').update(m.key,m.value,vscode.ConfigurationTarget.Global);this.broadcast();break
+        }
+        check(m.key==='scrollToBottomOnSend'||m.key==='showMessageTimestamps'||m.key==='pinPrompt'||m.key==='attachSelection'||m.key==='attachOpenFile'||m.key==='useCtrlEnterToSend'||m.key==='escapeStopsGeneration'||m.key==='enableNewConversationShortcut'||m.key==='enableReopenClosedSessionShortcut','无效设置');await vscode.workspace.getConfiguration('kinoweft').update(m.key,m.value===true,vscode.ConfigurationTarget.Global);this.broadcast();break}
     }
   }
 }

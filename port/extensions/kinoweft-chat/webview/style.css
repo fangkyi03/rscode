@@ -169,3 +169,6 @@ footer .bottom{padding:0 16px 16px}
 .assistant>[data-message-stamp]{position:absolute;right:0;top:6px}
 .transcript .turn .assistant:has(>[data-message-stamp]):before{top:31px}
 .transcript .turn .assistant:has(>[data-message-stamp]):not(.step+.step):after{top:34px}
+.settings .line input.threshold{width:64px;min-width:0;padding:3px 5px;text-align:right;background:var(--vscode-input-background,var(--surface));border:1px solid var(--border);border-radius:4px}
+.focus-fold{margin:3px 0;min-width:0}.focus-fold>summary{list-style:none;cursor:pointer;display:flex;gap:6px;align-items:center;color:var(--muted);padding:5px;font-size:12px;border-radius:4px}
+.focus-fold>summary::-webkit-details-marker{display:none}.focus-fold>summary:hover{background:var(--hover);color:var(--fg)}.focus-fold>summary svg{width:14px;height:14px}.focus-fold[open]>summary svg{transform:rotate(90deg)}

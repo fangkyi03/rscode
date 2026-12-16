@@ -113,6 +113,27 @@ function Message({r,send,s,open,rewind,timed}:{timed:boolean;rewind:()=>void;ope
   {r.text&&<ResponseActions r={r} send={send}/>}
  </article>
 }
+const renderRows=(rows:Row[],renderRow:(r:Row)=>import('preact').ComponentChildren)=>rows.map(renderRow)
+// Keep intermediate work together, but never fold a final answer, approval or retry button.
+function foldActivity(rows:Row[],renderRow:(r:Row)=>import('preact').ComponentChildren){
+ const contents:import('preact').ComponentChildren[]=[]
+ let work:Row[]=[]
+ const flush=()=>{
+   if(!work.length)return
+   const calls=work.filter(r=>r.role==='tool'),errors=calls.filter(r=>r.error).length
+   if(!calls.length)contents.push(...work.map(renderRow))
+   else contents.push(<details class="focus-fold" key={'fold-'+work[0].id}>
+    <summary><ChevronRight/><span>{calls.length} 次工具调用</span>{errors>0&&<span class="minus">{errors} 次失败</span>}</summary>
+    {work.map(renderRow)}
+   </details>)
+   work=[]
+ }
+ for(const r of rows){
+   if(r.role==='tool'||(r.role==='assistant'&&r.calls?.length&&!r.error&&!r.bookmark))work.push(r)
+   else{flush();contents.push(renderRow(r))}
+ }
+ flush();return contents
+}
 export function Turns({s,send,rewind,open}:{s:PublicState;send:Send;rewind:(r:Row)=>void;open?:string}){
  // A sticky prompt must stop at the next turn, including on paged history.
  const groups:Row[][]=[]
@@ -125,7 +146,7 @@ export function Turns({s,send,rewind,open}:{s:PublicState;send:Send;rewind:(r:Ro
  const stream=!s.later&&s.stream
  if(stream&&!groups.length)groups.push([])
  return <>{groups.map((rows,i)=><div class="turn" key={rows[0]?.id??'stream'}>
-   {rows.map(r=>{
+   {(s.focusMode?foldActivity:renderRows)(rows,r=>{
     const timed=s.showMessageTimestamps!==false&&!r.partial&&r.time>0&&r.time<=8.64e15&&(r.role==='user'||(r.role==='assistant'&&!!r.text))
     const date=timed?new Date(r.time):null
     const day=date?.toDateString(),divider=date&&day!==lastDay

@@ -322,3 +322,78 @@ test('message times follow local days, ignore partial replies and can be hidden 
  await page.getByLabel('显示消息时间').check();expect((await actions(page,'setting')).at(-1)).toMatchObject({key:'showMessageTimestamps',value:true})
  await page.getByLabel('滚动时固定提问').check();expect((await actions(page,'setting')).at(-1)).toMatchObject({key:'pinPrompt',value:true})
 })
+
+test('composer recalls earlier questions at the caret boundaries and keeps edits and the unsent draft',async({page})=>{
+ await setup(page);const field=page.getByLabel('聊天输入框')
+ const rows:PublicState['rows']=[{...meta,id:'u1',role:'user',text:'第一次'},{...meta,id:'a',role:'assistant',text:'回复'},
+  {...meta,id:'u2',role:'user',text:'第二次\n提问',labels:['file.ts']},{...meta,id:'auto',role:'user',compact:true,text:'自动摘要'}]
+ await state(page,{rows,total:4});await field.fill('暂存草稿');await field.press('Home');await field.press('ArrowUp')
+ await expect(field).toHaveValue('第二次\n提问');expect(await actions(page,'attach')).toHaveLength(0)
+ await field.fill('修改第二次');await field.press('Home');await field.press('ArrowUp');await expect(field).toHaveValue('第一次')
+ await field.press('End');await field.press('ArrowDown');await expect(field).toHaveValue('修改第二次')
+ await field.press('ArrowDown');await expect(field).toHaveValue('暂存草稿');expect(await actions(page,'send')).toHaveLength(0)
+ await field.fill('首行\n第二行');await field.press('ArrowUp');await expect(field).toHaveValue('首行\n第二行')
+ await field.fill('');await field.press('ArrowUp');await expect(field).toHaveValue('修改第二次')
+ await state(page,{session:{...base.session,id:'next'}});await expect(field).toHaveValue('');await field.press('ArrowUp');await expect(field).toHaveValue('')
+})
+test('prompt recall crosses transcript pages without navigating and ignores late host results',async({page})=>{
+ await setup(page);await state(page,{earlier:true,total:85,rows:[{...meta,id:'u',role:'user',text:'最近'}]})
+ const field=page.getByLabel('聊天输入框');await field.press('ArrowUp');await field.press('ArrowUp')
+ const request=(await actions(page,'recall')).at(-1);expect(request?.id).toBe('u')
+ await dispatch(page,{type:'recall',session:'s',request:request?.request,item:{id:'old',text:'旧提问'}})
+ await expect(field).toHaveValue('旧提问');await field.press('ArrowUp');const pending=(await actions(page,'recall')).at(-1)
+ await field.fill('手动输入');await dispatch(page,{type:'recall',session:'s',request:pending?.request,item:{id:'older',text:'更旧的提问'}})
+ await expect(field).toHaveValue('手动输入');expect(await actions(page,'earlier')).toHaveLength(0)
+})
+test('Ctrl+J inserts a newline, IME and key repeat cannot submit and the context threshold is strict',async({page})=>{
+ await setup(page);const field=page.getByLabel('聊天输入框');await field.fill('上下')
+ await field.press('ArrowLeft');await field.press('Control+j');await expect(field).toHaveValue('上\n下')
+ for(const init of [{isComposing:true},{repeat:true}])await field.dispatchEvent('keydown',{key:'Enter',...init})
+ expect(await actions(page,'send')).toHaveLength(0)
+ const gauge=page.getByRole('button',{name:'上下文用量'})
+ await state(page,{estimated:32768});await expect(gauge).toHaveCount(0)
+ await state(page,{estimated:32769});await expect(gauge).toBeVisible()
+ await state(page,{estimated:32769,contextUsageThreshold:80});await expect(gauge).toHaveCount(0)
+ await state(page,{estimated:1,contextUsageThreshold:0});await expect(gauge).toBeVisible()
+ await state(page,{estimated:0,contextUsageThreshold:0});await expect(gauge).toHaveCount(0)
+})
+
+test('disabling scroll on send preserves the page being read through acceptance and new output',async({page})=>{
+ await setup(page);const field=page.getByLabel('聊天输入框')
+ const rows:PublicState['rows']=Array.from({length:30},(_,i)=>({...meta,role:'user',id:'p'+i,text:'问题 '+i}))
+ const view=page.locator('.transcript');await state(page,{rows,total:30,scrollToBottomOnSend:false})
+ await expect.poll(()=>view.evaluate(e=>e.scrollTop)).toBeGreaterThan(0)
+ await view.evaluate(e=>{e.scrollTop=10});await expect(page.getByLabel('跳到最新消息')).toBeVisible()
+ await field.fill('不滚动');await field.press('Enter');await dispatch(page,{type:'accepted',session:'s'})
+ await state(page,{rows,total:30,scrollToBottomOnSend:false,phase:'streaming',stream:'新的回复'})
+ await expect(view).toContainText('新的回复');await expect.poll(()=>view.evaluate(e=>e.scrollTop)).toBe(10)
+ await state(page,{rows,total:120,scrollToBottomOnSend:false,later:true});await field.fill('继续');await field.press('Enter');expect(await actions(page,'latest')).toHaveLength(0)
+ await dispatch(page,{type:'accepted',session:'s'});await state(page,{rows,total:120,later:true});await field.fill('跳到结尾');await field.press('Enter')
+ expect(await actions(page,'latest')).toHaveLength(1)
+})
+test('the settings screen persists threshold edits, rejects out-of-range values and toggles scrolling',async({page})=>{
+ await setup(page);const input=page.getByLabel('聊天输入框');await input.fill('/settings');await input.press('Enter')
+ const threshold=page.getByRole('spinbutton');await expect(threshold).toHaveValue('50');await threshold.fill('101');await threshold.press('Enter');await expect(threshold).toHaveValue('50')
+ expect(await actions(page,'setting')).toHaveLength(0);await threshold.fill('0');await threshold.press('Enter')
+ expect((await actions(page,'setting')).at(-1)).toMatchObject({key:'contextUsageThreshold',value:0})
+ await page.getByLabel('发送后滚动到底部').uncheck();expect((await actions(page,'setting')).at(-1)).toMatchObject({key:'scrollToBottomOnSend',value:false})
+})
+
+test('focus view folds related tool steps, preserves answer and reveals a result on search',async({page})=>{
+ await setup(page);const rows:PublicState['rows']=[{...meta,id:'question',role:'user',text:'检查测试'},
+  {...meta,id:'call',role:'assistant',text:'先读取文件',calls:['read_file']},
+  {...meta,id:'read',role:'tool',text:'file body',tool:'read_file',call:'{"path":"sum.ts"}'},
+  {...meta,id:'test',role:'tool',text:'test failed',tool:'run_command',error:'退出码 1'},
+  {...meta,id:'answer',role:'assistant',text:'测试没有通过'}]
+ await state(page,{rows,total:5,focusMode:true});const group=page.locator('.focus-fold');await expect(group).toHaveCount(1)
+ const trigger=group.locator('summary').first();await expect(trigger).toContainText('2 次工具调用');await expect(trigger).toContainText('1 次失败')
+ await expect(page.locator('#entry-answer')).toBeVisible();await expect(page.locator('#entry-read')).toBeHidden()
+ await trigger.click();await expect(page.locator('#entry-read')).toBeVisible();await trigger.click()
+ await dispatch(page,{type:'locate',session:'s',id:'read'});await expect(page.locator('#entry-read')).toBeFocused();await expect(page.getByText('file body')).toBeVisible()
+ await state(page,{rows,total:5,focusMode:false});await expect(group).toHaveCount(0);await expect(page.locator('#entry-call')).toBeVisible()
+})
+test('explicit focus commands stay local and preserve all unrelated input',async({page})=>{
+ await setup(page);const field=page.getByLabel('聊天输入框')
+ for(const value of ['on','off']){await field.fill('/focus '+value);await field.press('Enter');expect((await actions(page,'focus')).at(-1)?.value).toBe(value==='on');await expect(field).toHaveValue('')}
+ await field.fill('/focus typo');await field.press('Enter');await expect(field).toHaveValue('/focus typo');expect(await actions(page,'send')).toHaveLength(0)
+})

@@ -532,6 +532,20 @@
           "scope": "application",
           "description": "在输入区预览并随问题发送当前选区。可在发送前移除。"
         },
+        "kinoweft.scrollToBottomOnSend": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "发送消息时滚动到会话底部。"
+        },
+        "kinoweft.contextUsageThreshold": {
+          "type": "number",
+          "default": 50,
+          "minimum": 0,
+          "maximum": 100,
+          "scope": "application",
+          "description": "上下文用量超过此百分比时显示用量指示器。设为 0 可从第一次回复开始显示。"
+        },
         "kinoweft.showMessageTimestamps": {
           "type": "boolean",
           "default": true,

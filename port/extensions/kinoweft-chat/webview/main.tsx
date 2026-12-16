@@ -1,3 +1,4 @@
+import {Recall} from './recall.ts'
 import {referenceName,mentionAt,insertReference,hasReference,dropReference} from '../src/references.ts'
 import {render,type ComponentChildren} from 'preact'
 import {useEffect,useLayoutEffect,useRef,useState} from 'preact/hooks'
@@ -27,6 +28,7 @@ const modeOrder:Mode[]=['agent','edits','plan']
 const nextMode=(mode:Mode)=>modeOrder[(modeOrder.indexOf(mode)+1)%modeOrder.length]
 const descriptions={ask:'当前工作区或模型无法使用工具',plan:'读取和分析代码，先审阅方案',agent:'逐项确认修改和命令',edits:'自动应用普通文件编辑，命令仍需确认'}
 function App(){
+ const [recall]=useState(()=>new Recall())
  const [searchingFiles,setSearchingFiles]=useState(false)
  const [mention,setMention]=useState<ReturnType<typeof mentionAt>>()
  const insertedCaret=useRef<number>(),fileRequest=useRef(0),attaching=useRef(new Set<string>())
@@ -36,7 +38,14 @@ function App(){
  const current=useRef(''),state=useRef<PublicState>(),input=useRef<HTMLTextAreaElement>(null),body=useRef<HTMLDivElement>(null),stick=useRef(true),composing=useRef(false),timer=useRef<number>(),submitted=useRef(''),historyRequest=useRef(0)
  const send=(type:string,data:Record<string,unknown>={})=>vscode.postMessage({type,session:current.current,...data})
  const notify=(text:string)=>{say(text);clearTimeout(timer.current);timer.current=window.setTimeout(()=>say(''),3200)}
- const change=(text:string)=>{update(text);drafts[current.current]=text;vscode.setState({id:current.current,drafts})}
+ const change=(text:string)=>{recall.cancel();update(text);drafts[current.current]=text;vscode.setState({id:current.current,drafts})}
+ const recalled=(text:string|undefined,older:boolean)=>{
+   if(text===undefined)return
+   fileRequest.current++;setMention(undefined);matches([]);popup('');change(text)
+   const caret=older?0:text.length
+   if(input.current?.value===text)input.current.setSelectionRange(caret,caret)
+   else insertedCaret.current=caret
+ }
  const insert=(reference:string,at?:{start:number;end:number})=>{
     const t=input.current,text=drafts[current.current]??''
     const value=insertReference(text,reference,at?.start??t?.selectionStart??text.length,at?.end??t?.selectionEnd??text.length)
@@ -54,7 +63,10 @@ function App(){
     anchor.current=id
     if(!id){bottom();return}
     stick.current=false
-    requestAnimationFrame(()=>{const el=document.getElementById('entry-'+id);if(!el)return;el.scrollIntoView({block:'center'});el.focus({preventScroll:true})})
+    requestAnimationFrame(()=>{const el=document.getElementById('entry-'+id);if(!el)return
+      const group=el.closest<HTMLDetailsElement>('.focus-fold');if(group)group.open=true
+      const tool=el.querySelector<HTMLDetailsElement>('details.trace');if(tool)tool.open=true
+      el.scrollIntoView({block:'center'});el.focus({preventScroll:true})})
  }
  const shortcut=(action:string)=>{
    if(action==='previousPrompt'||action==='nextPrompt'){
@@ -68,16 +80,17 @@ function App(){
    }
    if(action==='focusView')send('focus')
  }
- const bottom=()=>{anchor.current='';stick.current=true;scrollAway(false);requestAnimationFrame(()=>{if(body.current)body.current.scrollTop=body.current.scrollHeight})}
+ const bottom=()=>{anchor.current='';stick.current=true;scrollAway(false);requestAnimationFrame(()=>{if(stick.current&&body.current)body.current.scrollTop=body.current.scrollHeight})}
  useEffect(()=>{
   const receive=(e:MessageEvent)=>{const m=e.data
    if(m.type==='state'){
     const v=m.state as PublicState;const changed=current.current!==v.session.id
-    if(changed){rename(false);if(state.current&&state.current.scope!==v.scope)for(const k of Object.keys(drafts))delete drafts[k];attaching.current.clear();fileRequest.current++;setMention(undefined);matches([]);current.current=v.session.id;change(drafts[v.session.id]??'');page('');showRewind(undefined);bottom();submitted.current=''}
+    if(changed){recall.reset();rename(false);if(state.current&&state.current.scope!==v.scope)for(const k of Object.keys(drafts))delete drafts[k];attaching.current.clear();fileRequest.current++;setMention(undefined);matches([]);current.current=v.session.id;change(drafts[v.session.id]??'');page('');showRewind(undefined);bottom();submitted.current=''}
     if(state.current?.pending?.id!==v.pending?.id||state.current?.plan?.id!==v.plan?.id){if(v.pending||v.plan){showRewind(undefined);popup('');open('');send('screen',{name:''});bottom()}else focus()}
     if(v.profile&&v.auth?.stage==='signedIn'&&['waiting','opening','exchanging'].includes(state.current?.auth?.stage||''))page('')
     state.current=v;set(v)
-   }else if(m.type==='accepted'&&m.session===current.current){if(submitted.current===drafts[current.current])change('');submitted.current='';popup('');focus();bottom()}
+   }else if(m.type==='accepted'&&m.session===current.current){recall.reset();if(submitted.current===drafts[current.current])change('');submitted.current='';popup('');focus();if(state.current?.scrollToBottomOnSend!==false)bottom()}
+   else if(m.type==='recall'&&m.session===current.current)recalled(recall.receive(m.request,m.item),true)
    else if(m.type==='notify'){submitted.current='';notify(m.text)}
    else if(m.type==='locate'&&m.session===current.current)locate(m.id)
    else if(m.type==='shortcut')shortcut(m.action)
@@ -96,7 +109,7 @@ function App(){
   window.addEventListener('focus',focused);window.addEventListener('blur',focused)
   window.addEventListener('message',receive);send('ready',{id:saved.id});focused();return()=>{window.removeEventListener('message',receive);window.removeEventListener('focus',focused);window.removeEventListener('blur',focused)}
  },[])
- useEffect(()=>{if((!screen||screen==='history')&&stick.current)bottom()},[s?.stream,s?.rows.length,s?.phase,screen])
+ useLayoutEffect(()=>{if((!screen||screen==='history')&&stick.current&&body.current)body.current.scrollTop=body.current.scrollHeight},[s?.stream,s?.rows.length,s?.phase,screen])
  useEffect(()=>{const t=input.current;if(t){t.style.height='auto';t.style.height=Math.min(180,Math.max(36,t.scrollHeight))+'px'}},[draft,screen,s?.pending?.id,s?.plan?.id])
  useEffect(()=>{if(screen==='history'){const timer=setTimeout(()=>send('history',{query:q,archived,request:++historyRequest.current}),100);return()=>clearTimeout(timer)}},[screen,q,archived,historyVersion])
  useLayoutEffect(()=>{
@@ -184,11 +197,16 @@ function App(){
    if(menu==='files')return
    if(attaching.current.size){notify('正在添加引用，请稍后发送');return}
    if(!draft.trim()&&!s.attachments.length)return
+   const view=draft.trim().match(/^\/focus(?:\s+(.+))?$/s)
+   if(view){
+    if(view[1]&&view[1]!=='on'&&view[1]!=='off'){notify('用法为 /focus on 或 /focus off');return}
+    send('focus',view[1]?{value:view[1]==='on'}:{});change('');recall.reset();return
+   }
    if(!model){toggle('model');return}
    if(!s.profile){page('account');return}
    if(submitted.current&&submitted.current===draft)return
-   if(s.later)send('latest')
-   submitted.current=draft;send('send',{text:draft,auto:s.automatic?.id});popup('');bottom()
+   if(s.later&&s.scrollToBottomOnSend!==false)send('latest')
+   recall.cancel();submitted.current=draft;send('send',{text:draft,auto:s.automatic?.id});popup('');if(s.scrollToBottomOnSend!==false)bottom()
  }
  const image=(file:File)=>{if(!/^image\/(png|jpeg|gif|webp)$/.test(file.type)||file.size>5900000){notify('请选择 6 MB 以内的 PNG、JPEG、GIF 或 WebP');return}const reader=new FileReader();reader.onload=()=>send('image',{label:file.name,body:reader.result});reader.readAsDataURL(file)}
  const subpage=screen&&screen!=='history'
@@ -208,13 +226,17 @@ function App(){
    {busy&&s.phase!=='approval'&&<Activity s={s}/>}
  </div></div>
  const history=screen==='history'&&<HistoryMenu s={s} page={page} send={send} query={q} onQuery={v=>{resetHistory();search(v)}} items={items} archived={archived} onArchive={v=>{resetHistory();archive(v)}} hasMore={hasMore} more={()=>send('history',{query:q,archived,offset:items.length,request:++historyRequest.current})}/>
- const settings=<section class="settings"><h3>模型</h3><button class="line" onClick={()=>send('refresh')}><RefreshCw/>刷新模型列表</button><div class="line"><Terminal/><span>本地 KinoWeft CLI<small>{s.cliReady===false?'未安装，请检查当前平台的扩展包':s.cliReady?s.trusted?'已就绪，工具调用时启动':'已安装，等待信任工作区':'网页预览不执行本地工具'}</small></span></div><h3>消息显示</h3>{(['showMessageTimestamps','pinPrompt'] as const).map(key=><label class="line" key={key}>{key==='pinPrompt'?'滚动时固定提问':'显示消息时间'}<span class="spacer"/><input type="checkbox" checked={s[key]!==false} onChange={e=>send('setting',{key,value:e.currentTarget.checked})}/></label>)}<h3>编辑器上下文</h3><button class="line" onClick={()=>page('project')}><BookOpen/>项目记忆、助手与 Hooks</button>{(['attachSelection','attachOpenFile'] as const).map(k=><label class="line">{k==='attachSelection'?'自动附加选区':'附带当前文件路径'}<span class="spacer"/><input type="checkbox" checked={s[k]} onChange={()=>send('setting',{key:k,value:!s[k]})}/></label>)}<h3>键盘快捷键</h3>{(['useCtrlEnterToSend','escapeStopsGeneration','enableNewConversationShortcut','enableReopenClosedSessionShortcut'] as const).map(k=><label class="line">{{useCtrlEnterToSend:'按 Ctrl / ⌘ + Enter 发送',escapeStopsGeneration:'按 Esc 停止生成',enableNewConversationShortcut:'按 Ctrl / ⌘ + N 新建会话',enableReopenClosedSessionShortcut:'按 Ctrl / ⌘ + Shift + T 恢复会话'}[k]}<span class="spacer"/><input type="checkbox" checked={s[k]??(k==='escapeStopsGeneration'||k==='enableReopenClosedSessionShortcut')} onChange={e=>send('setting',{key:k,value:e.currentTarget.checked})}/></label>)}<button class="line" onClick={()=>page('permissions')}><ShieldCheck/>工具与权限</button><button class="line" onClick={()=>page('mcp')}><Layers/>MCP、插件与技能</button><button class="line" onClick={()=>page('account')}><UserRound/>账户与积分</button></section>
+ const settings=<section class="settings"><h3>模型</h3><button class="line" onClick={()=>send('refresh')}><RefreshCw/>刷新模型列表</button><div class="line"><Terminal/><span>本地 KinoWeft CLI<small>{s.cliReady===false?'未安装，请检查当前平台的扩展包':s.cliReady?s.trusted?'已就绪，工具调用时启动':'已安装，等待信任工作区':'网页预览不执行本地工具'}</small></span></div><h3>消息显示</h3>{(['showMessageTimestamps','pinPrompt','scrollToBottomOnSend'] as const).map(key=><label class="line" key={key}>{{pinPrompt:'滚动时固定提问',showMessageTimestamps:'显示消息时间',scrollToBottomOnSend:'发送后滚动到底部'}[key]}<span class="spacer"/><input type="checkbox" checked={s[key]!==false} onChange={e=>send('setting',{key,value:e.currentTarget.checked})}/></label>)}<label class="line">上下文用量显示阈值<span class="spacer"/><input class="threshold" type="number" min="0" max="100" step="any" defaultValue={s.contextUsageThreshold??50} onKeyDown={e=>{if(e.key==='Enter')e.currentTarget.blur()}} onBlur={e=>{
+  const value=e.currentTarget.valueAsNumber
+  if(value>=0&&value<=100){if(value!==(s.contextUsageThreshold??50))send('setting',{key:'contextUsageThreshold',value})}
+  else e.currentTarget.value=String(s.contextUsageThreshold??50)
+ }}/> %</label><h3>编辑器上下文</h3><button class="line" onClick={()=>page('project')}><BookOpen/>项目记忆、助手与 Hooks</button>{(['attachSelection','attachOpenFile'] as const).map(k=><label class="line">{k==='attachSelection'?'自动附加选区':'附带当前文件路径'}<span class="spacer"/><input type="checkbox" checked={s[k]} onChange={()=>send('setting',{key:k,value:!s[k]})}/></label>)}<h3>键盘快捷键</h3>{(['useCtrlEnterToSend','escapeStopsGeneration','enableNewConversationShortcut','enableReopenClosedSessionShortcut'] as const).map(k=><label class="line">{{useCtrlEnterToSend:'按 Ctrl / ⌘ + Enter 发送',escapeStopsGeneration:'按 Esc 停止生成',enableNewConversationShortcut:'按 Ctrl / ⌘ + N 新建会话',enableReopenClosedSessionShortcut:'按 Ctrl / ⌘ + Shift + T 恢复会话'}[k]}<span class="spacer"/><input type="checkbox" checked={s[k]??(k==='escapeStopsGeneration'||k==='enableReopenClosedSessionShortcut')} onChange={e=>send('setting',{key:k,value:e.currentTarget.checked})}/></label>)}<button class="line" onClick={()=>page('permissions')}><ShieldCheck/>工具与权限</button><button class="line" onClick={()=>page('mcp')}><Layers/>MCP、插件与技能</button><button class="line" onClick={()=>page('account')}><UserRound/>账户与积分</button></section>
  const secondary=<main class="secondary"><div class="column">{screen==='settings'?settings:screen==='find'||screen==='bookmarks'?<Find key={screen} session={s.session.id} bookmarks={screen==='bookmarks'} send={send} back={()=>page()}/>:screen==='changes'?<>{!s.changes.length&&<p>还没有文件更改。</p>}{s.changes.map(c=><section class="card"><div class="line"><FileText/><strong>{c.path}</strong><small class="plus">+{c.added}</small><small class="minus">−{c.removed}</small></div><div class="inline"><button onClick={()=>send('diff',{id:c.id})}>查看差异</button><button onClick={()=>send('openFile',{id:c.id})}>打开文件</button>{c.state!=='reverted'?<button onClick={()=>{page();send('undo',{id:c.id})}}>撤销</button>:<small>已撤销</small>}</div></section>)}</>:screen==='account'?<Account s={s} send={send} page={page}/>:screen==='tasks'?<Tasks s={s} send={send} page={page}/>:screen==='project'?<Project key={s.scope} s={s} send={send} page={page}/>:screen==='permissions'?<section class="settings"><p>{s.trusted?'当前工作区已受信任。':'请在编辑器中信任本机工作区，再使用工具。'}</p>{(['agent','edits','plan'] as Mode[]).map(mode=><button class="line" onClick={()=>{send('mode',{mode});page()}}><span>{modes[mode]}<small>{descriptions[mode]}</small></span>{s.session.mode===mode&&<Check/>}</button>)}{s.cliReady===false&&<p class="warning">当前平台的 CLI 未安装。</p>}{s.readApproved&&<button class="line" onClick={()=>send('revoke')}>撤销本会话的读取权限</button>}</section>:<section class="settings"><h3>外部工具</h3><p>每次使用都需要确认。工具按工作区配置，采用 stdio 连接 MCP 服务。</p>{s.toolNames.map(n=><div class="line"><Terminal/>{n}</div>)}<button class="line" onClick={()=>send('toolsConfig')}><Settings2/>编辑工具配置</button><h3>工作区技能</h3>{s.skillNames.map(n=><button class="line" onClick={()=>{send('attach',{kind:'skill',path:n});page()}}><Sparkles/>{n}</button>)}{!s.skillNames.length&&<p>可在 .agents/skills 下添加技能。</p>}<button class="line" onClick={()=>send('refresh')}>重新扫描</button></section>}</div></main>
  const menuItem=(label:string,icon:ComponentChildren,fn:()=>void,sub?:string,active=false)=><button class={'line'+(active?' selected':'')} onClick={()=>{popup('');fn()}}>{icon}<span>{label}{sub&&<small>{sub}</small>}</span>{active&&<Check/>}</button>
  const levels=supportedEfforts(model)
  const percent=model?Math.min(100,Math.round(s.estimated/model.context*100)):0
  const pop=menu&&<div key="popup" class={'popup '+(menu==='more'?'top':menu)} role={menu==='model'?'dialog':'menu'} aria-label={menu==='mode'?'权限模式':menu==='attach'?'添加上下文':menu==='commands'?'命令与技能':menu==='effort'?'思考强度':menu==='model'?'选择模型':undefined}>{
-   menu==='more'?<>{!s.isTab&&menuItem('在编辑器中打开',<PanelTopOpen/>,()=>send('tab'))}{menuItem('搜索此会话',<Search/>,()=>page('find'))}{menuItem('书签',<Bookmark/>,()=>page('bookmarks'))}{menuItem('文件更改',<FileText/>,()=>page('changes'))}{menuItem('任务与进程',<Terminal/>,()=>page('tasks'))}{menuItem('项目记忆与助手',<BookOpen/>,()=>page('project'))}{menuItem('会话操作',<Ellipsis/>,()=>send('manage',{id:s.session.id}))}{menuItem('导出 Markdown',<ArrowUpRight/>,()=>send('export'))}{menuItem('账户与积分',<UserRound/>,()=>page('account'))}{menuItem('设置',<Settings2/>,()=>page('settings'))}</>:
+   menu==='more'?<>{!s.isTab&&menuItem('在编辑器中打开',<PanelTopOpen/>,()=>send('tab'))}{menuItem('搜索此会话',<Search/>,()=>page('find'))}{menuItem('书签',<Bookmark/>,()=>page('bookmarks'))}{menuItem(s.focusMode?'退出精简视图':'精简视图',<Layers/>,()=>send('focus'),'Ctrl+Alt+F',s.focusMode)}{menuItem('文件更改',<FileText/>,()=>page('changes'))}{menuItem('任务与进程',<Terminal/>,()=>page('tasks'))}{menuItem('项目记忆与助手',<BookOpen/>,()=>page('project'))}{menuItem('会话操作',<Ellipsis/>,()=>send('manage',{id:s.session.id}))}{menuItem('导出 Markdown',<ArrowUpRight/>,()=>send('export'))}{menuItem('账户与积分',<UserRound/>,()=>page('account'))}{menuItem('设置',<Settings2/>,()=>page('settings'))}</>:
    menu==='context'?<><div class="menu-title">上下文用量<span class="spacer"/>{percent}%</div><p>约 {s.estimated.toLocaleString()} / {model?.context.toLocaleString()} tokens</p>{menuItem('压缩上下文',<Layers/>,()=>send('compact'))}</>:
    menu==='model'?<ModelMenu s={s} send={send} close={()=>{popup('');focus()}} effort={()=>toggle('effort')}/>:
    menu==='effort'?<><div class="menu-title">思考强度<span class="spacer"/>{model?.name}</div>{levels.map(level=>menuItem(effortLabels[level],<Gauge/>,()=>send('effort',{effort:level}),effortHints[level],s.effort===level))}{levels.length===1&&<p>后台尚未为此模型开启可选的思考强度。</p>}</>:
@@ -248,13 +270,25 @@ function App(){
   <button title={a.label} aria-label={'预览 '+a.label} onClick={()=>send('openAttachment',{id:a.id})}>{a.preview?<img src={a.preview}/>:<FileText/>}<span>{short(a.label)}</span></button>
   <button aria-label={'移除附件 '+a.label} onClick={()=>{if(a.reference)change(dropReference(draft,a.reference));send('remove',{id:a.id});focus()}}><X/></button>
  </span>)}</div>}
- <textarea autoFocus aria-activedescendant={choices[idx]?'choice-'+idx:undefined} onFocus={()=>{if(screen==='history')page()}} ref={input} placeholder={busy?'继续输入，发送后排队…':s.session.mode==='plan'?'描述你想实现的功能…':'问问 KinoWeft…'} rows={1} value={draft} aria-label="聊天输入框" onCompositionStart={()=>{composing.current=true}} onCompositionEnd={()=>{composing.current=false}} onInput={e=>typed(e.currentTarget)} onClick={e=>{if(menu==='files'||draft.includes('@'))findMention(draft,e.currentTarget.selectionStart);else if(menu)popup('')}} onKeyUp={e=>{if(['ArrowLeft','ArrowRight','Home','End'].includes(e.key)&&!e.isComposing)findMention(draft,e.currentTarget.selectionStart)}} onPaste={e=>{const images=[...(e.clipboardData?.files??[])].filter(f=>f.type.startsWith('image/'));if(images.length){e.preventDefault();images.forEach(image)}}} onKeyDown={e=>{if(e.isComposing||composing.current||e.keyCode===229)return;if(menu&&!['files','commands'].includes(menu)&&['ArrowDown','ArrowUp','Enter'].includes(e.key))return;if(menu==='files'&&!choices.length&&e.key==='Enter'&&!e.shiftKey){e.preventDefault();return;}if(choices.length&&['ArrowUp','ArrowDown','Tab'].includes(e.key)&&!e.shiftKey){e.preventDefault();if(e.key==='Tab')choose(choices[idx][0]);else{highlight((idx+(e.key==='ArrowUp'?-1:1)+choices.length)%choices.length);requestAnimationFrame(()=>document.querySelector('.popup .selected')?.scrollIntoView({block:'nearest'}))}}else if(e.key==='Enter'&&!e.shiftKey&&(choices.length||!s.useCtrlEnterToSend||e.ctrlKey||e.metaKey)){e.preventDefault();submit()}else if(e.shiftKey&&e.key==='Tab'){e.preventDefault();if(!e.repeat)send('mode',{mode:nextMode(s.session.mode)})}}}/>
+ <textarea autoFocus aria-activedescendant={choices[idx]?'choice-'+idx:undefined} onFocus={()=>{if(screen==='history')page()}} ref={input} placeholder={busy?'继续输入，发送后排队…':s.session.mode==='plan'?'描述你想实现的功能…':'问问 KinoWeft…'} rows={1} value={draft} aria-label="聊天输入框" onCompositionStart={()=>{composing.current=true}} onCompositionEnd={()=>{composing.current=false}} onInput={e=>typed(e.currentTarget)} onClick={e=>{if(menu==='files'||draft.includes('@'))findMention(draft,e.currentTarget.selectionStart);else if(menu)popup('')}} onKeyUp={e=>{if(['ArrowLeft','ArrowRight','Home','End'].includes(e.key)&&!e.isComposing)findMention(draft,e.currentTarget.selectionStart)}} onPaste={e=>{const images=[...(e.clipboardData?.files??[])].filter(f=>f.type.startsWith('image/'));if(images.length){e.preventDefault();images.forEach(image)}}} onKeyDown={e=>{if(e.isComposing||composing.current||e.keyCode===229)return
+ const t=e.currentTarget
+ if(e.ctrlKey&&!e.altKey&&!e.metaKey&&!e.shiftKey&&e.key.toLowerCase()==='j'){
+   e.preventDefault();t.setRangeText('\n',t.selectionStart,t.selectionEnd,'end');typed(t);return
+ }
+ if(e.key==='Enter'&&e.repeat&&!e.shiftKey){e.preventDefault();return}
+ if(!menu&&!e.shiftKey&&!e.altKey&&!e.metaKey&&!e.ctrlKey&&t.selectionStart===t.selectionEnd&&
+   ((e.key==='ArrowUp'&&t.selectionStart===0)||(e.key==='ArrowDown'&&t.selectionEnd===t.value.length))){
+   const older=e.key==='ArrowUp'
+   const text=recall.step(s,t.value,older,e.repeat,(id,request)=>send('recall',{id,request}))
+   if(text!==undefined){e.preventDefault();recalled(text,older);return}
+ }else recall.cancel()
+ if(menu&&!['files','commands'].includes(menu)&&['ArrowDown','ArrowUp','Enter'].includes(e.key))return;if(menu==='files'&&!choices.length&&e.key==='Enter'&&!e.shiftKey){e.preventDefault();return;}if(choices.length&&['ArrowUp','ArrowDown','Tab'].includes(e.key)&&!e.shiftKey){e.preventDefault();if(e.key==='Tab')choose(choices[idx][0]);else{highlight((idx+(e.key==='ArrowUp'?-1:1)+choices.length)%choices.length);requestAnimationFrame(()=>document.querySelector('.popup .selected')?.scrollIntoView({block:'nearest'}))}}else if(e.key==='Enter'&&!e.shiftKey&&(choices.length||!s.useCtrlEnterToSend||e.ctrlKey||e.metaKey)){e.preventDefault();submit()}else if(e.shiftKey&&e.key==='Tab'){e.preventDefault();if(!e.repeat)send('mode',{mode:nextMode(s.session.mode)})}}}/>
  <div class="controls">
  <div class="compose-left"><Icon label="添加上下文" onClick={()=>toggle('attach')}><Plus/></Icon><Icon label="命令菜单" onClick={()=>toggle('commands')}><SquareSlash/></Icon>
  <div class="model-pill"><button class="model-picker" aria-expanded={menu==='model'} aria-haspopup="dialog" onClick={()=>toggle('model')} title={model?.name||'选择模型'}><span>{model?.name||(s.loading?'连接中…':'选择模型')}</span></button>
  {model&&levels.length>1&&<button class="effort-picker" aria-label={`思考强度 · ${effortLabels[s.effort]}`} title={'思考强度 · '+effortHints[s.effort]} onClick={()=>toggle('effort')}>{effortLabels[s.effort]}</button>}</div></div>
  {s.automatic&&<button class="auto-file" aria-label={'移除 '+s.automatic.label} title={s.automatic.label+' · 移除'} onClick={()=>send('remove',{id:s.automatic?.id})}>{s.automatic.kind==='selection'?<TextSelect/>:<FileText/>}<span>{selectionLabel(s.automatic)}</span><X/></button>}
- <div class="compose-right">{model&&percent>=50&&<button class="usage" aria-label="上下文用量" title={`上下文约 ${s.estimated} / ${model.context} tokens`} onClick={()=>toggle('context')}><i style={{'--used':percent+'%'}}/></button>}<button class="mode-picker" aria-expanded={menu==='mode'} aria-haspopup="menu" onClick={()=>toggle('mode')} title={descriptions[s.session.mode]+' · Shift+Tab 切换'}>{s.session.mode==='ask'?<MessageSquare/>:s.session.mode==='plan'?<BookOpen/>:s.session.mode==='edits'?<ShieldCheck/>:<Hand/>}{modes[s.session.mode]}</button>
+ <div class="compose-right">{model&&model.context>0&&s.estimated*100>model.context*(s.contextUsageThreshold??50)&&<button class="usage" aria-label="上下文用量" title={`上下文约 ${s.estimated} / ${model.context} tokens`} onClick={()=>toggle('context')}><i style={{'--used':percent+'%'}}/></button>}<button class="mode-picker" aria-expanded={menu==='mode'} aria-haspopup="menu" onClick={()=>toggle('mode')} title={descriptions[s.session.mode]+' · Shift+Tab 切换'}>{s.session.mode==='ask'?<MessageSquare/>:s.session.mode==='plan'?<BookOpen/>:s.session.mode==='edits'?<ShieldCheck/>:<Hand/>}{modes[s.session.mode]}</button>
  {busy&&!draft.trim()&&!s.attachments.length&&<button class="send stop" aria-label="停止生成" onClick={()=>send('stop')}><Square/></button>}{(!busy||draft.trim()||s.attachments.length>0)&&<button class="send" data-permission-mode={permission} aria-label={busy?'加入队列':'发送消息'} disabled={!draft.trim()&&!s.attachments.length} onClick={submit}>{busy?<Clock3/>:<ArrowUp/>}</button>}</div>
  </div></div>}
  </div></footer>

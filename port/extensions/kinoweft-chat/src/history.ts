@@ -135,6 +135,15 @@ export function findMessages(entries:Entry[],query:string,bookmarks:boolean,offs
  }
  return {items,more:false}
 }
+export function previousQuestion(entries:Entry[],before:string){
+ const end=before?entries.findIndex(e=>e.id===before):entries.length
+ for(let i=end-1;i>=0;i--){
+  const e=entries[i]
+  if(e.message.role!=='user'||e.compact)continue
+  const text=(e.prompt??e.message.content).trim()
+  if(text)return {id:e.id,text}
+ }
+}
 export function adjacentPrompt(entries:Entry[],from:string,step:1|-1){
  const start=from?entries.findIndex(e=>e.id===from):step===1?-1:entries.length
  if(from&&start<0)return
