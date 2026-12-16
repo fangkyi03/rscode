@@ -132,3 +132,9 @@ test('parallel parent and child requests share one fixed-point spending cap',asy
   const send=()=>uncertain.chat({} as any,new AbortController().signal,()=>{})
   await assert.rejects(send(),/interrupted/);await assert.rejects(send(),/未确认/)
 })
+test('model rejection is saved with the failed response but never exposes provider details',async t=>{
+ const {db,env,session}=fixture(t)
+ const transport=new Network({async request(_path:string,body:any){return stream([{type:'start',request_id:body.request_id,model:body.model},{type:'error',code:'model_unsupported',detail:'private upstream'}])}} as any)
+ await assert.rejects(runTurn({session,model,history:db,env,signal:env.signal,steps:1,transport,prompt:{text:'检查',model:modelKey(model),mode:'agent',effort:'default',attachments:[]},hooks:{phase(){},save(){},omitted(){},delta(){}}}),/更换模型/)
+ const saved=db.load(session.id).entries.at(-1)!;assert.equal(saved.modelUnavailable,true);assert.doesNotMatch(JSON.stringify(saved),/private upstream/)
+})

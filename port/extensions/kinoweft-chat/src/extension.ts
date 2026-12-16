@@ -520,7 +520,13 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
       case 'fork':{let end=id?s.entries.indexOf(item())+1:s.entries.length;while(end<s.entries.length&&s.entries[end].message.role==='tool')end++;this.fork(f,s,end);break}
       case 'compact':{check(!r.running,'请等待当前任务完成');const next=this.create(compact(s));next.save();this.show(f,next);break}
       case 'edit':case 'retry':{
-        const index=s.entries.indexOf(item()),pos=s.entries.slice(0,index+1).findLastIndex(e=>e.message.role==='user');check(pos>=0,'找不到原提问')
+        const source=item()
+        if(m.type==='retry'){
+          check(!r.running&&!r.queue.length,'请先等待当前任务和队列完成')
+          check(m.model===s.model&&r.model,'模型已变更，请重新确认')
+          check(!source.modelUnavailable||source.model!==s.model,'当前模型不可用，请更换模型')
+        }
+        const index=s.entries.indexOf(source),pos=s.entries.slice(0,index+1).findLastIndex(e=>e.message.role==='user');check(pos>=0,'找不到原提问')
         const user=s.entries[pos];const next=this.fork(f,s,pos)
         if(m.type==='edit'){this.post(f,{type:'draft',text:user.prompt??user.message.content});if(user.labels?.length)this.tip(f,'已建立分支，请重新确认需要的附件')}
         else next.submit({text:user.prompt??user.message.content,attachments:[],mode:s.mode,model:s.model,effort:s.effort,retry:user});break

@@ -95,7 +95,7 @@ function MessageTime({time}:{time:number}){
   {hover&&<span role="tooltip">{fullTime.format(time)}</span>}
  </div>
 }
-function Message({r,send,s,open,rewind,timed}:{timed:boolean;rewind:()=>void;open:boolean;r:Row;send:Send;s:PublicState}){
+function Message({r,send,s,open,rewind,timed,models}:{models:()=>void;timed:boolean;rewind:()=>void;open:boolean;r:Row;send:Send;s:PublicState}){
  if(r.role==='tool')return <ToolRow row={r} focus={s.focusMode}/>
  if(r.role==='user')return <article id={'entry-'+r.id} tabIndex={-1} class="message user" data-pin={s.pinPrompt!==false?"on":"off"} data-transcript-message="">
   <h3 class="sr-only">{r.text.slice(0,180)}</h3>
@@ -108,7 +108,9 @@ function Message({r,send,s,open,rewind,timed}:{timed:boolean;rewind:()=>void;ope
  return <article id={'entry-'+r.id} tabIndex={-1} class={'message step assistant'+(r.error?' failed':'')} data-assistant-message="" data-transcript-message="">
   {timed&&<MessageTime time={r.time}/> }
   {r.text&&<Markdown body={r.text} send={send}/>}
-  {r.error&&<div class="warning">{r.error} <button class="link" onClick={()=>send('retry',{id:r.id})}>重试此回复</button></div>}
+  {r.error&&<div class="warning">{r.error} {r.modelUnavailable&&r.model===s.session.model?
+   <button class="link" disabled={!!s.pending||!!s.plan} onClick={e=>{e.stopPropagation();models()}}>更换模型</button>:
+   <button class="link" disabled={s.phase!=='idle'||!!s.queue.length} onClick={()=>send('retry',{id:r.id,model:s.session.model})}>{r.model!==s.session.model?'使用当前模型重试':'重试此回复'}</button>}</div>}
   {r.mode==='plan'&&!r.partial&&!r.calls?.length&&s.plan?.id!==r.id&&<button class="link" onClick={()=>send('planDocument',{id:r.id})}>查看计划</button>}
   {r.text&&<ResponseActions r={r} send={send}/>}
  </article>
@@ -134,7 +136,7 @@ function foldActivity(rows:Row[],renderRow:(r:Row)=>import('preact').ComponentCh
  }
  flush();return contents
 }
-export function Turns({s,send,rewind,open}:{s:PublicState;send:Send;rewind:(r:Row)=>void;open?:string}){
+export function Turns({s,send,rewind,open,models}:{models:()=>void;s:PublicState;send:Send;rewind:(r:Row)=>void;open?:string}){
  // A sticky prompt must stop at the next turn, including on paged history.
  const groups:Row[][]=[]
  const thisYear=new Date().getFullYear()
@@ -152,7 +154,7 @@ export function Turns({s,send,rewind,open}:{s:PublicState;send:Send;rewind:(r:Ro
     const day=date?.toDateString(),divider=date&&day!==lastDay
     if(day)lastDay=day
     return [divider&&<div key={'day-'+r.id} data-date-divider="">{(date.getFullYear()===thisYear?dayLabel:datedLabel).format(date)}</div>,
-      <Message key={r.id} timed={timed} r={r} s={s} send={send} open={r.id===open} rewind={()=>rewind(r)}/>]
+      <Message key={r.id} models={models} timed={timed} r={r} s={s} send={send} open={r.id===open} rewind={()=>rewind(r)}/>]
    })}
    {i===groups.length-1&&stream&&<article class="message step assistant" data-assistant-message=""><Markdown body={stream} send={send}/></article>}
  </div>)}</>

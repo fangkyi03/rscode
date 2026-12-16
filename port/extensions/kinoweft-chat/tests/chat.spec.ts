@@ -397,3 +397,10 @@ test('explicit focus commands stay local and preserve all unrelated input',async
  for(const value of ['on','off']){await field.fill('/focus '+value);await field.press('Enter');expect((await actions(page,'focus')).at(-1)?.value).toBe(value==='on');await expect(field).toHaveValue('')}
  await field.fill('/focus typo');await field.press('Enter');await expect(field).toHaveValue('/focus typo');expect(await actions(page,'send')).toHaveLength(0)
 })
+test('unsupported model leads to a picker, then an explicit retry with the replacement model',async({page})=>{
+ await setup(page);const rows:PublicState['rows']=[{...meta,id:'p',role:'user',text:'检查'},{...meta,id:'bad',role:'assistant',text:'',error:'上游暂不支持此模型',modelUnavailable:true,partial:true}]
+ await state(page,{rows,total:2});const field=page.getByLabel('聊天输入框');await field.fill('保留草稿')
+ await page.getByRole('button',{name:'更换模型'}).click();await page.getByRole('option',{name:/模型 2/}).click();expect(await actions(page,'retry')).toHaveLength(0)
+ await state(page,{rows,total:2,session:{...base.session,model:'cloud:catalog-2'}});await expect(field).toHaveValue('保留草稿')
+ await page.getByRole('button',{name:'使用当前模型重试'}).click();expect((await actions(page,'retry')).at(-1)).toMatchObject({id:'bad',model:'cloud:catalog-2'})
+})

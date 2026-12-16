@@ -221,7 +221,7 @@ function App(){
  </div></header>
  const welcome=<Start s={s} send={send}/>
  const content=<div ref={body} class={'transcript'+(s.isTab?' editor':'')} tabIndex={0} aria-label="会话内容" onScroll={e=>{const el=e.currentTarget;stick.current=el.scrollTop+el.clientHeight>el.scrollHeight-60;scrollAway(!stick.current)}} onClick={()=>popup('')}><div class={isEmpty?'column centered':'thread'}>
-   {isEmpty?welcome:<>{(s.earlier??s.total>s.rows.length)&&<button class="link" onClick={()=>send('earlier')}>查看更早的消息</button>}<Turns s={s} send={send} open={rewind?.id} rewind={showRewind}/>{s.later&&<button class="link" onClick={()=>send('later')}>查看后续消息</button>}</>}
+   {isEmpty?welcome:<>{(s.earlier??s.total>s.rows.length)&&<button class="link" onClick={()=>send('earlier')}>查看更早的消息</button>}<Turns s={s} send={send} models={()=>toggle('model')} open={rewind?.id} rewind={showRewind}/>{s.later&&<button class="link" onClick={()=>send('later')}>查看后续消息</button>}</>}
    {s.sideAnswer&&<article class="aside"><small>临时回答 · 不写入历史</small><Markdown body={s.sideAnswer} send={send}/></article>}
    {busy&&s.phase!=='approval'&&<Activity s={s}/>}
  </div></div>

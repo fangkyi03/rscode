@@ -134,6 +134,7 @@ export async function runTurn(o:TurnOptions,prepared=prepare(o)){
       s.entries.push(...group);persist()
     }catch(e){
       if(!s.entries.includes(entry)){
+        if(!signal.aborted&&e instanceof Error&&'code' in e&&(e.code==='model_unsupported'||e.code==='unknown_model'))entry.modelUnavailable=true
         entry.partial=true;entry.error=signal.aborted?'已停止':err(e);entry.message={role:'assistant',content:partial};s.entries.push(entry);persist()
       }
       throw e

@@ -35,7 +35,11 @@ export async function decode(response:Response,r:Request,id:string,signal:AbortS
     calls.push({name:c.name,id:c.id,arguments:c.arguments,...(c.signature?{signature:c.signature}:{})})
   }
   for await(const e of sse(response,signal)){
-    if(e.type==='error'||e.error)throw new Error(userMessage(e.code)??'模型响应失败，请重试')
+    if(e.type==='error'||e.error){
+      const failure=new Error(userMessage(e.code)??'模型响应失败，请重试')
+      if(e.code==='model_unsupported'||e.code==='unknown_model')throw Object.assign(failure,{code:e.code})
+      throw failure
+    }
       if(e.type==='start'){check(!started&&e.request_id===id&&e.model===r.model.id,'回复与请求不匹配');started=true;continue}
       check(started,'缺少模型确认事件')
       if(e.type==='delta')add(e.text)
