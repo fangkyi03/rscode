@@ -5,7 +5,8 @@ await mkdir('dist', { recursive: true })
 const common = { bundle:true, target:'es2022', minify:true, legalComments:'eof', metafile:true, logLevel:'info', charset:'utf8' }
 const builds=await Promise.all([
   build({ ...common, define:{KINOWEFT_SERVICE:JSON.stringify(process.argv.includes('--local')?'http://127.0.0.1:18994':'https://ide.kinocanvas.com')}, entryPoints:['src/extension.ts'], outfile:'dist/extension.cjs', format:'cjs', platform:'node', external:['vscode'] }),
-  build({ ...common, entryPoints:['webview/main.tsx'], outfile:'dist/chat.js', format:'iife', platform:'browser', jsx:'automatic', jsxImportSource:'preact' })
+  build({ ...common, entryPoints:['webview/main.tsx'], outfile:'dist/chat.js', format:'iife', platform:'browser', jsx:'automatic', jsxImportSource:'preact' }),
+  build({ ...common, entryPoints:['webview/mermaid.ts'], outfile:'dist/mermaid.js', format:'iife', platform:'browser' })
 ])
 await copyFile('webview/style.css', 'dist/chat.css')
 const deps=new Set(builds.flatMap(build=>Object.keys(build.metafile.inputs)).map(file=>file.match(/^node_modules\/((?:@[^/]+\/)?[^/]+)/)?.[1]).filter(Boolean))

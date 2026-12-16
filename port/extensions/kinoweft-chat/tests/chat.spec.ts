@@ -9,7 +9,8 @@ async function state(page:Page,patch:Partial<PublicState>={}){
 }
 async function actions(page:Page,type:string){return page.evaluate(type=>((window as any).out as Action[]).filter(m=>m.type===type),type)}
 async function setup(page:Page){
- await page.setContent('<!doctype html><html lang="zh-CN"><meta name="viewport" content="width=device-width, initial-scale=1"><body><div id="app"></div></body></html>')
+ await page.route('http://127.0.0.1:9898/mermaid.js',route=>route.fulfill({path:resolve(dist,'mermaid.js'),contentType:'text/javascript'}))
+ await page.setContent('<!doctype html><html lang="zh-CN"><meta name="viewport" content="width=device-width, initial-scale=1"><body data-mermaid-src="http://127.0.0.1:9898/mermaid.js"><div id="app"></div></body></html>')
  await page.evaluate(()=>{const w=window as any;w.out=[];w.acquireVsCodeApi=()=>({getState:()=>w.saved,setState:(d:any)=>{w.saved=d},postMessage:(m:Action)=>w.out.push(m)})})
  await page.addStyleTag({path:resolve(dist,'chat.css')});await page.addScriptTag({path:resolve(dist,'chat.js')})
  await expect.poll(async()=>(await actions(page,'ready')).length).toBe(1);await state(page);await expect(page.getByLabel('聊天输入框')).toBeVisible()
@@ -40,6 +41,24 @@ test('memory and rules only become active by explicit selection, child approvals
 test('untrusted project UI and Markdown isolate executable content',async({page})=>{
  await setup(page);const text='<img src=x onerror="alert(1)">\n\n[bad](javascript:alert(2))\n\n```ts\nconst x=1\n```';await state(page,{trusted:false,total:1,rows:[{id:'r',role:'assistant',model:'cloud:catalog-0',mode:'ask',text,time:0,modelName:'model',turn:'a'}]});await expect(page.locator('.markdown img,.markdown a')).toHaveCount(0);await page.locator('[data-code=copy]').click();expect((await actions(page,'code')).at(-1)).toMatchObject({op:'copy',text:'const x=1\n'});const t=page.getByLabel('聊天输入框');await t.fill('/memory');await t.press('Enter');await expect(page.locator('.secondary')).toContainText('信任本机工作区');await expect(page.getByLabel('项目记忆',{exact:true})).toHaveCount(0)
 })
+test('Mermaid diagrams render as inert images and keep the source available',async({page})=>{
+ await setup(page)
+ expect(await page.evaluate(()=>typeof (window as any).KinoWeftMermaid)).toBe('undefined')
+ const text='```mermaid\ngraph TD\n  A[开始] --> B[完成]\n```\n\n```mermaid\ngantt\n  title Unsupported\n```'
+ await state(page,{total:1,rows:[{id:'diagram',role:'assistant',model:'cloud:catalog-0',mode:'ask',text,time:0,modelName:'model',turn:'a'}]})
+ const first=page.locator('.code[data-mermaid]').first(),second=page.locator('.code[data-mermaid]').last()
+ await expect(first.locator('img.diagram')).toBeVisible()
+ expect(await page.evaluate(()=>typeof (window as any).KinoWeftMermaid)).toBe('function')
+ await expect(first.locator('img.diagram')).toHaveAttribute('src',/^data:image\/svg\+xml/)
+ await expect(second.locator('pre')).toBeVisible()
+ await first.getByRole('button',{name:'源码'}).click()
+ await expect(first.locator('pre')).toBeVisible()
+ await first.getByRole('button',{name:'图示'}).click()
+ await expect(first.locator('img.diagram')).toBeVisible()
+ const dark=await first.locator('img.diagram').getAttribute('src')
+ await page.evaluate(()=>document.body.classList.add('vscode-light'))
+ await expect.poll(()=>first.locator('img.diagram').getAttribute('src')).not.toBe(dark)
+})
 
 test('recent work opens in place and history search leaves the draft and composer visible',async({page})=>{
  await setup(page); const previous={...base.session,id:'prev',title:'修复同步失败时的重试',updated:Date.now()-60000}
@@ -50,6 +69,15 @@ test('recent work opens in place and history search leaves the draft and compose
  await expect.poll(async()=>(await actions(page,'history')).at(-1)?.query).toBe('同步')
  await find.press('Escape');await expect(input).toHaveValue('待补充');await expect(input).toBeFocused()
  await page.getByRole('button',{name:/修复同步失败/}).click();expect((await actions(page,'load')).at(-1)?.id).toBe('prev')
+})
+test('reopen closed session shortcut is enabled in settings by default and can be changed',async({page})=>{
+ await setup(page)
+ await page.getByLabel('聊天输入框').fill('/settings')
+ await page.getByLabel('聊天输入框').press('Enter')
+ const choice=page.getByLabel('按 Ctrl / ⌘ + Shift + T 恢复会话')
+ await expect(choice).toBeChecked()
+ await choice.uncheck()
+ expect((await actions(page,'setting')).at(-1)).toMatchObject({key:'enableReopenClosedSessionShortcut',value:false})
 })
 test('model, effort, selection and mode stay in the prompt box, including in a narrow panel',async({page})=>{
  await setup(page);await state(page,{automatic:{id:'sel',label:'src/components/editor/Toolbar.tsx#10-16',kind:'selection'}})

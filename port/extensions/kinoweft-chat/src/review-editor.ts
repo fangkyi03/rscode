@@ -20,6 +20,9 @@ export class ReviewEditor implements vscode.FileSystemProvider,vscode.CodeLensPr
         const doc=event.document,entry=this.entries.get(doc.uri.toString())
         if(!entry||!event.contentChanges.length||entry.run.pending?.id!==entry.id||entry.syncing)return
         this.changed(entry,doc.getText())
+      }),vscode.workspace.onDidCloseTextDocument(doc=>{
+        const key=doc.uri.toString(),entry=this.entries.get(key)
+        if(entry&&!doc.isDirty)this.entries.delete(key)
       }))
   }
   dispose(){this.listeners.forEach(l=>l.dispose());this.entries.clear();this.lenses.dispose();this.events.dispose()}
@@ -70,12 +73,11 @@ export class ReviewEditor implements vscode.FileSystemProvider,vscode.CodeLensPr
   async release(run:Conversation){
     for(const [key,entry] of this.entries){
       if(entry.run!==run||entry.id===run.pending?.id)continue
-      this.entries.delete(key);this.lenses.fire()
       const dirty=this.document(entry)?.isDirty
-      if(!dirty){
-        const tab=vscode.window.tabGroups.all.flatMap(g=>g.tabs).find(t=>t.input instanceof vscode.TabInputTextDiff&&t.input.modified.toString()===key)
-        if(tab)await vscode.window.tabGroups.close(tab,true)
-      }
+      if(dirty)continue
+      this.entries.delete(key);this.lenses.fire()
+      const tab=vscode.window.tabGroups.all.flatMap(g=>g.tabs).find(t=>t.input instanceof vscode.TabInputTextDiff&&t.input.modified.toString()===key)
+      if(tab)await vscode.window.tabGroups.close(tab,true)
     }
   }
   provideCodeLenses(doc:vscode.TextDocument){

@@ -24,7 +24,7 @@ const resource=(ctx:vscode.ExtensionContext,...parts:string[])=>vscode.Uri.joinP
 function html(web:vscode.Webview,ctx:vscode.ExtensionContext){
   const src=(name:string)=>web.asWebviewUri(resource(ctx,'dist',name)).toString()
   const nonce=randomBytes(24).toString('base64')
-  return `<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${web.cspSource} data:; style-src ${web.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}'; font-src ${web.cspSource}; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"><meta name="viewport" content="width=device-width,initial-scale=1"><link href="${src('chat.css')}" rel="stylesheet"><title>KinoWeft AI Chat</title></head><body><div id="app"><div class="boot" role="status">正在打开 AI 聊天…</div></div><script nonce="${nonce}" src="${src('chat.js')}"></script></body></html>`
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${web.cspSource} data:; style-src ${web.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}'; font-src ${web.cspSource}; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"><meta name="viewport" content="width=device-width,initial-scale=1"><link href="${src('chat.css')}" rel="stylesheet"><title>KinoWeft AI Chat</title></head><body data-mermaid-src="${src('mermaid.js')}"><div id="app"><div class="boot" role="status">正在打开 AI 聊天…</div></div><script nonce="${nonce}" src="${src('chat.js')}"></script></body></html>`
 }
 type Frame={view?:vscode.WebviewView;focused?:boolean;restoreId?:string;web:vscode.Webview;panel?:vscode.WebviewPanel;run:Conversation;ready:boolean;at?:number;find?:AbortController;pending:Action[];showingHistory:boolean;gone?:boolean}
 class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.WebviewPanelSerializer,Services {
@@ -34,7 +34,7 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
   private auth:AuthState={stage:'restoring'};private handleLogin?:LoginHandle;private watching?:vscode.Disposable;private checking=false
   private cliReady=false;private disposed=false;private sidebar?:Frame;private frames=new Set<Frame>();private active=new Map<string,Conversation>();private waiting:((f:Frame)=>void)[]=[]
   private tree?:SessionTree;private currentId=''
-  private remembered='';private focusMode=false;private refreshId=0;private generation=0;private init:Promise<void>;private lifetime=new AbortController();private status:vscode.StatusBarItem
+  private remembered='';private recentClose?:{kind:'chat'|'file';id?:string};private focusMode=false;private refreshId=0;private generation=0;private init:Promise<void>;private lifetime=new AbortController();private status:vscode.StatusBarItem
   constructor(ctx:vscode.ExtensionContext){
     this.ctx=ctx;this.jobs=new Jobs(bundledCli(ctx.extensionPath));this.cliReady=this.jobs.available();this.transport=this.network();this.history=this.store();this.focusMode=ctx.globalState.get('focusMode',false)
     this.status=vscode.window.createStatusBarItem('kinoweft',vscode.StatusBarAlignment.Right,9);this.status.name='KinoWeft Chat';this.status.command='kinoweft.toggleChat';this.status.text='$(comment-discussion) KinoWeft';this.status.tooltip='打开 AI 聊天';this.status.show()
@@ -93,6 +93,23 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
     this.tree?.refresh()
   }
   private last(){return 'last.'+this.history.scope}
+  private closed(){return 'closed.'+this.history.scope}
+  clearClosedSession(){this.recentClose={kind:'file'};void this.ctx.workspaceState.update(this.closed(),undefined)}
+  async reopenClosedSession(){
+    await this.init
+    const id=this.recentClose?.kind==='file'?undefined:this.recentClose?.id??this.ctx.workspaceState.get<string>(this.closed())
+    if(!id){this.recentClose=undefined;return vscode.commands.executeCommand('workbench.action.reopenClosedEditor')}
+    try{
+      this.get(id)
+    }catch{
+      this.recentClose=undefined
+      await this.ctx.workspaceState.update(this.closed(),undefined)
+      throw new Error('最近关闭的会话已不存在')
+    }
+    await this.openSession(id,true)
+    this.recentClose=undefined
+    await this.ctx.workspaceState.update(this.closed(),undefined)
+  }
   private async restore(){
     const gen=this.generation,gateway=this.transport.gateway
     this.auth={stage:'restoring'};this.cloudError='';this.broadcast()
@@ -144,7 +161,7 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
   private initial(id?:string){if(id){try{const r=this.get(id);if(!r.session.archived)return r}catch{}}return this.create()}
   private reset(){
     this.delegation.clear();this.project={info:emptyProject(),hooks:[]};this.skills=[];this.configured=[]
-    this.currentId='';this.generation++;this.refreshId++;this.login?.abort();this.login=undefined;this.handleLogin=undefined;this.lifetime.abort();this.lifetime=new AbortController();for(const r of this.active.values())r.dispose();this.active.clear();this.history.close();this.history=this.store();this.memory=this.profile?this.history.memory():'';this.remembered=this.ctx.workspaceState.get(this.last(),'');this.models=[]
+    this.currentId='';this.recentClose=undefined;this.generation++;this.refreshId++;this.login?.abort();this.login=undefined;this.handleLogin=undefined;this.lifetime.abort();this.lifetime=new AbortController();for(const r of this.active.values())r.dispose();this.active.clear();this.history.close();this.history=this.store();this.memory=this.profile?this.history.memory():'';this.remembered=this.ctx.workspaceState.get(this.last(),'');this.models=[]
     for(const f of this.frames){f.pending=[];f.find?.abort();f.run=this.initial(f.panel?undefined:this.remembered);f.at=undefined;f.showingHistory=false}
   }
   async changeScope(workspace:boolean){
@@ -161,7 +178,7 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
   private push(f:Frame){
     if(!f.ready||f.gone||this.disposed)return
     const r=f.run,s=r.session,auto=this.automatic(r),latest=s.entries.findLast(e=>e.usage)?.usage
-    const state:PublicState={auth:this.auth,localLogin:this.transport.gateway.localLogin,project:this.project.info,memory:this.trusted?this.memory:'',usingMemory:r.usingMemory,rules:r.rules.map(a=>a.label),todos:r.todos,hookEnabled:r.hookEnabled,cliReady:this.cliReady,scope:this.history.scope,workspace:path.basename(this.root),trusted:this.trusted,models:this.models,loading:this.loading,authBusy:!!this.login,profile:this.profile,session:summary(s),effort:s.effort,...messagePage(s.entries,f.at),useCtrlEnterToSend:setting('useCtrlEnterToSend',false),escapeStopsGeneration:setting('escapeStopsGeneration',true),enableNewConversationShortcut:setting('enableNewConversationShortcut',false),total:s.entries.length,activity:r.activity,phase:r.phase,stream:r.stream,streamModel:r.streamModel,changes:r.changes,pending:r.pending?{...r.pending,proposal:undefined}:undefined,plan:r.session.plan,queuePaused:r.queuePaused,queue:r.queue.map(q=>({id:q.id,text:q.prompt.text,mode:q.prompt.mode,model:q.prompt.model,effort:q.prompt.effort,labels:q.prompt.attachments.map(a=>a.label)})),automatic:auto?chip(auto):undefined,attachments:r.attachments.map(chip),usage:sessionUsage(s.entries),estimated:latest?latest.input_tokens+latest.output_tokens:estimate(r.stream),error:r.error,notice:r.notice,recent:!s.entries.length&&this.profile?this.history.search('',false,0,6).map(m=>({...m,running:this.active.get(m.id)?.running,pending:!!(this.active.get(m.id)?.pending||this.active.get(m.id)?.session.plan||m.pending)})):[],jobs:[...this.delegation.list(s.id),...this.jobs.list(s.id)],toolNames:this.configured,skillNames:this.project.info.skills.map(v=>v.name),sideAnswer:r.sideAnswer,isTab:!!f.panel,focusMode:this.focusMode,attachOpenFile:setting('attachOpenFile',true),attachSelection:setting('attachSelection',true),readApproved:r.readApproved,cloudError:this.cloudError}
+    const state:PublicState={auth:this.auth,localLogin:this.transport.gateway.localLogin,project:this.project.info,memory:this.trusted?this.memory:'',usingMemory:r.usingMemory,rules:r.rules.map(a=>a.label),todos:r.todos,hookEnabled:r.hookEnabled,cliReady:this.cliReady,scope:this.history.scope,workspace:path.basename(this.root),trusted:this.trusted,models:this.models,loading:this.loading,authBusy:!!this.login,profile:this.profile,session:summary(s),effort:s.effort,...messagePage(s.entries,f.at),useCtrlEnterToSend:setting('useCtrlEnterToSend',false),escapeStopsGeneration:setting('escapeStopsGeneration',true),enableNewConversationShortcut:setting('enableNewConversationShortcut',false),enableReopenClosedSessionShortcut:setting('enableReopenClosedSessionShortcut',true),total:s.entries.length,activity:r.activity,phase:r.phase,stream:r.stream,streamModel:r.streamModel,changes:r.changes,pending:r.pending?{...r.pending,proposal:undefined}:undefined,plan:r.session.plan,queuePaused:r.queuePaused,queue:r.queue.map(q=>({id:q.id,text:q.prompt.text,mode:q.prompt.mode,model:q.prompt.model,effort:q.prompt.effort,labels:q.prompt.attachments.map(a=>a.label)})),automatic:auto?chip(auto):undefined,attachments:r.attachments.map(chip),usage:sessionUsage(s.entries),estimated:latest?latest.input_tokens+latest.output_tokens:estimate(r.stream),error:r.error,notice:r.notice,recent:!s.entries.length&&this.profile?this.history.search('',false,0,6).map(m=>({...m,running:this.active.get(m.id)?.running,pending:!!(this.active.get(m.id)?.pending||this.active.get(m.id)?.session.plan||m.pending)})):[],jobs:[...this.delegation.list(s.id),...this.jobs.list(s.id)],toolNames:this.configured,skillNames:this.project.info.skills.map(v=>v.name),sideAnswer:r.sideAnswer,isTab:!!f.panel,focusMode:this.focusMode,attachOpenFile:setting('attachOpenFile',true),attachSelection:setting('attachSelection',true),readApproved:r.readApproved,cloudError:this.cloudError}
     if(f.panel)f.panel.title=s.title||'KinoWeft Chat'
     this.post(f,{type:'state',state})
   }
@@ -221,7 +238,10 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
       if(restored&&restored!==initial.session.id)f.run=this.initial(restored)
       this.push(f)
     })
-    const remove=()=>{f.gone=true;listener.dispose();f.find?.abort();this.frames.delete(f);if(this.sidebar===f)this.sidebar=undefined}
+    const remove=()=>{
+      if(panel&&!this.disposed){this.recentClose={kind:'chat',id:f.run.session.id};void this.ctx.workspaceState.update(this.closed(),f.run.session.revision?f.run.session.id:undefined)}
+      f.gone=true;listener.dispose();f.find?.abort();this.frames.delete(f);if(this.sidebar===f)this.sidebar=undefined
+    }
     panel?.onDidChangeViewState(()=>{if(panel.active)this.markRead(f)})
     panel?.onDidDispose(remove);return remove
   }
@@ -516,7 +536,7 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
       case 'checkin':{const profile=this.profile;check(profile,'请先登录');const result=await this.transport.gateway.checkin();if(profile===this.profile){profile.wallet=result.wallet;this.broadcast();this.tip(f,`已签到，获得 ${result.awarded} 积分`)}break}
       case 'usage':{const items=await this.transport.gateway.usage();await this.bridge.markdown('用量明细',items.map(t=>`- ${new Date(t.created_at*1000).toLocaleString()} · ${t.model} · 输入 ${t.input_tokens} / 输出 ${t.output_tokens} · ${t.points} 分 · ${t.status}`).join('\n')||'暂无用量');break}
       case 'dashboard':{const target=m.page==='pricing'?'/pricing':'/dashboard';await vscode.env.openExternal(vscode.Uri.parse(this.transport.gateway.origin+target));break}
-      case 'setting':{check(m.key==='attachSelection'||m.key==='attachOpenFile'||m.key==='useCtrlEnterToSend'||m.key==='escapeStopsGeneration'||m.key==='enableNewConversationShortcut','无效设置');await vscode.workspace.getConfiguration('kinoweft').update(m.key,m.value===true,vscode.ConfigurationTarget.Global);this.broadcast();break}
+      case 'setting':{check(m.key==='attachSelection'||m.key==='attachOpenFile'||m.key==='useCtrlEnterToSend'||m.key==='escapeStopsGeneration'||m.key==='enableNewConversationShortcut'||m.key==='enableReopenClosedSessionShortcut','无效设置');await vscode.workspace.getConfiguration('kinoweft').update(m.key,m.value===true,vscode.ConfigurationTarget.Global);this.broadcast();break}
     }
   }
 }
@@ -524,9 +544,10 @@ export function activate(ctx:vscode.ExtensionContext){
   const host=new Host(ctx);ctx.subscriptions.push(host,vscode.window.registerWebviewViewProvider(mainView,host,{webviewOptions:{retainContextWhenHidden:true}}),vscode.window.registerWebviewPanelSerializer(viewType,host))
   for(const [name,action] of Object.entries({toggleChat:'',addContext:'add',newChat:'new',explain:'explain',review:'review',history:'history',settings:'settings',signIn:'login',signOut:'logout',account:'account',openTab:'tab'}))ctx.subscriptions.push(vscode.commands.registerCommand('kinoweft.'+name,(uri?:vscode.Uri)=>(action==='tab'?host.tab():host.reveal(action,uri)).catch(e=>vscode.window.showErrorMessage(err(e)))))
   for(const name of ['toggleFocus','previousPrompt','nextPrompt','lastMessage','focusView','changes','plan','new'])ctx.subscriptions.push(vscode.commands.registerCommand('kinoweft.'+name,()=>host.shortcut(name).catch(e=>vscode.window.showErrorMessage(err(e)))))
+  ctx.subscriptions.push(vscode.commands.registerCommand('kinoweft.reopenClosedSession',()=>host.reopenClosedSession().catch(e=>vscode.window.showErrorMessage(err(e)))))
   ctx.subscriptions.push(vscode.commands.registerCommand('kinoweft.addPlanComment',()=>host.addPlanComment().catch(e=>vscode.window.showErrorMessage(err(e)))))
   for(const name of ['acceptChange','rejectChange'])ctx.subscriptions.push(vscode.commands.registerCommand('kinoweft.'+name,(uri?:vscode.Uri,line?:number,revision?:number)=>host.bridge.reviews.atCursor(name==='acceptChange',uri,line,revision).catch(e=>vscode.window.showErrorMessage(err(e)))))
   let timer:NodeJS.Timeout|undefined
   const changed=()=>{clearTimeout(timer);timer=setTimeout(()=>host.broadcast(),100)}
-  ctx.subscriptions.push(vscode.window.onDidChangeWindowState(e=>{if(e.focused)void host.syncLogin()}),vscode.window.onDidChangeActiveTextEditor(changed),vscode.window.onDidChangeTextEditorSelection(changed),vscode.workspace.onDidGrantWorkspaceTrust(()=>void host.changeScope(true)),vscode.workspace.onDidChangeWorkspaceFolders(()=>void host.changeScope(true)),vscode.workspace.onDidChangeConfiguration(e=>{if(e.affectsConfiguration('kinoweft'))changed()}),{dispose:()=>clearTimeout(timer)})
+  ctx.subscriptions.push(vscode.window.onDidChangeWindowState(e=>{if(e.focused)void host.syncLogin()}),vscode.window.onDidChangeActiveTextEditor(changed),vscode.window.onDidChangeTextEditorSelection(changed),vscode.window.tabGroups.onDidChangeTabs(e=>{if(e.closed.some(tab=>!(tab.input instanceof vscode.TabInputWebview&&[viewType,'mainThreadWebview-'+viewType].includes(tab.input.viewType))))void host.clearClosedSession()}),vscode.workspace.onDidGrantWorkspaceTrust(()=>void host.changeScope(true)),vscode.workspace.onDidChangeWorkspaceFolders(()=>void host.changeScope(true)),vscode.workspace.onDidChangeConfiguration(e=>{if(e.affectsConfiguration('kinoweft'))changed()}),{dispose:()=>clearTimeout(timer)})
 }

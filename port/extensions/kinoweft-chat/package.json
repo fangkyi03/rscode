@@ -192,6 +192,11 @@
         "category": "KinoWeft"
       },
       {
+        "command": "kinoweft.reopenClosedSession",
+        "title": "恢复最近关闭的会话",
+        "category": "KinoWeft"
+      },
+      {
         "command": "kinoweft.openSession",
         "title": "打开会话",
         "category": "KinoWeft",
@@ -510,6 +515,12 @@
         "key": "ctrl+n",
         "mac": "cmd+n",
         "when": "(focusedView == kinoweft.chat || activeWebviewPanelId == kinoweft.session) && config.kinoweft.enableNewConversationShortcut"
+      },
+      {
+        "command": "kinoweft.reopenClosedSession",
+        "key": "ctrl+shift+t",
+        "mac": "cmd+shift+t",
+        "when": "config.kinoweft.enableReopenClosedSessionShortcut"
       }
     ],
     "configuration": {
@@ -591,6 +602,12 @@
           "default": false,
           "scope": "application",
           "description": "聊天获得焦点时按 Ctrl 或 Cmd 加 N 新建会话。"
+        },
+        "kinoweft.enableReopenClosedSessionShortcut": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "使用 Ctrl 或 Cmd 加 Shift 加 T 恢复最近关闭的聊天标签页。"
         },
         "kinoweft.archiveInactiveSessions": {
           "type": "number",
