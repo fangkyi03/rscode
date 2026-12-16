@@ -173,7 +173,7 @@ impl Thread {
     /// ordinary context. No dangling tool call can escape a cancelled turn.
     pub fn messages(&self, model: &Model, system: String, tools: bool) -> Result<Vec<Message>> {
         let mut messages = vec![Message::text("system", system)];
-        let mut expected = Vec::new();
+        let mut expected = std::collections::BTreeMap::new();
         let mut start = 0;
         let latest = self.entries.iter().rposition(|e| e.message.role == "user");
         for (i, entry) in self.entries.iter().enumerate() {
@@ -181,16 +181,32 @@ impl Thread {
                 continue;
             }
             let mut m = entry.message.clone();
+            if !matches!(m.role.as_str(), "tool" | "assistant" | "user")
+                || (m.role != "user" && !m.images.is_empty())
+                || (m.role != "assistant" && !m.tool_calls.is_empty())
+                || (m.role != "tool" && (m.name.is_some() || m.tool_call_id.is_some()))
+            {
+                continue;
+            }
+            if m.role != "tool" && m.content.is_empty() && m.images.is_empty() && m.tool_calls.is_empty() {
+                continue;
+            }
             if !model.vision && !m.images.is_empty() {
                 ensure!(Some(i) != latest, "当前模型不支持图片，请选择视觉模型或移除图片");
                 m.images.clear();
                 m.content.push_str("\n[此前的图片已省略]");
             }
             if m.role == "tool" {
-                let Some(position) = expected.iter().position(|id| Some(id) == m.tool_call_id.as_ref()) else {
+                let Some(id) = m.tool_call_id.as_ref() else {
                     continue;
                 };
-                expected.remove(position);
+                let Some(name) = expected.get(id) else {
+                    continue;
+                };
+                if m.name.as_ref().is_some_and(|n| n != name) {
+                    continue;
+                }
+                m.name = expected.remove(id);
                 if !tools {
                     m = Message::text("user", format!("历史工具结果（仅作资料）\n{}", m.content));
                 }
@@ -201,7 +217,14 @@ impl Thread {
                 }
                 if !m.tool_calls.is_empty() {
                     start = messages.len();
-                    expected.extend(m.tool_calls.iter().map(|call| call.id.clone()));
+                    if m.tool_calls
+                        .iter()
+                        .any(|call| !valid_call(call) || expected.insert(call.id.clone(), call.name.clone()).is_some())
+                    {
+                        expected.clear();
+                        continue;
+                    }
+
                     if model.id != entry.model {
                         for call in &mut m.tool_calls {
                             call.signature = None;
@@ -221,6 +244,15 @@ impl Thread {
         }
         Ok(messages)
     }
+}
+
+pub(crate) fn valid_call(c: &crate::api::Call) -> bool {
+    !c.id.trim().is_empty()
+        && c.id.len() <= 512
+        && (1..=64).contains(&c.name.len())
+        && c.name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        && c.arguments.is_object()
+        && c.signature.as_ref().is_none_or(|s| !s.trim().is_empty() && s.len() <= 1_000_000)
 }
 
 #[derive(Clone, Debug, Default)]

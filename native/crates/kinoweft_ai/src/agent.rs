@@ -89,6 +89,8 @@ pub struct Patch {
     pub id: String,
     pub reason: String,
     pub edits: Vec<Edit>,
+    #[serde(default)]
+    modes: Vec<Option<u32>>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -142,6 +144,9 @@ impl Agent {
     }
 
     pub fn list(&self, path: impl AsRef<Path>, depth: usize) -> Result<Vec<PathBuf>> {
+        self.list_cancellable(path, depth, &Default::default())
+    }
+    pub(crate) fn list_cancellable(&self, path: impl AsRef<Path>, depth: usize, cancel: &std::sync::atomic::AtomicBool) -> Result<Vec<PathBuf>> {
         let root = self.policy.contains(path.as_ref())?;
         ensure!(depth <= 12, "目录深度过大");
         let mut result = vec![];
@@ -150,11 +155,16 @@ impl Agent {
             if level > depth {
                 continue;
             }
-            let mut entries = fs::read_dir(&dir)?.collect::<std::io::Result<Vec<_>>>()?;
+            let mut entries = Vec::new();
+            for item in fs::read_dir(self.policy.contains(&dir)?)? {
+                ensure!(!cancel.load(std::sync::atomic::Ordering::Acquire), "已停止");
+                ensure!(entries.len() < 25000, "目录包含太多项目，请缩小范围");
+                entries.push(item?);
+            }
             entries.sort_by_key(|e| e.file_name());
             for entry in entries {
                 let path = entry.path();
-                if entry.file_type()?.is_symlink() {
+                if entry.file_type()?.is_symlink() || (entry.file_type()?.is_dir() && generated(&path)) {
                     continue;
                 }
                 result.push(path.strip_prefix(&self.policy.root).unwrap_or(&path).to_owned());
@@ -168,12 +178,21 @@ impl Agent {
     }
 
     pub fn search(&self, query: &str, path: impl AsRef<Path>) -> Result<Vec<(PathBuf, usize, String)>> {
+        self.search_cancellable(query, path, &Default::default())
+    }
+    pub(crate) fn search_cancellable(
+        &self,
+        query: &str,
+        path: impl AsRef<Path>,
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> Result<Vec<(PathBuf, usize, String)>> {
         ensure!(!query.is_empty() && query.len() <= 256, "搜索词无效");
         let root = self.policy.contains(path.as_ref())?;
         let mut results = Vec::new();
         let mut pending = vec![root];
         while let Some(dir) = pending.pop() {
-            for entry in fs::read_dir(dir)? {
+            for entry in fs::read_dir(self.policy.contains(&dir)?)? {
+                ensure!(!cancel.load(std::sync::atomic::Ordering::Acquire), "已停止");
                 let entry = entry?;
                 let path = entry.path();
                 let kind = entry.file_type()?;
@@ -181,7 +200,9 @@ impl Agent {
                     continue;
                 }
                 if kind.is_dir() {
-                    pending.push(path);
+                    if !generated(&path) {
+                        pending.push(path);
+                    }
                     continue;
                 }
                 let Ok(text) = self.read(&path) else { continue };
@@ -221,6 +242,7 @@ impl Agent {
         let patch = Patch {
             id: self.id("edit"),
             reason: reason.into(),
+            modes: edits.iter().map(|edit| self.mode(&edit.path)).collect::<Result<_>>()?,
             edits,
         };
         ensure!(serde_json::to_vec(&patch)?.len() <= MAX_PATCH, "编辑提案过大");
@@ -231,7 +253,36 @@ impl Agent {
         let path = self.policy.contains(path)?;
         if path.try_exists()? { Ok(Some(self.read(path)?)) } else { Ok(None) }
     }
-    fn write(&self, edit: &Edit, reverse: bool) -> Result<()> {
+    fn mode(&self, path: &Path) -> Result<Option<u32>> {
+        let path = self.policy.contains(path)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if path.try_exists()? {
+                return Ok(Some(fs::metadata(path)?.permissions().mode() & 0o777));
+            }
+        }
+        #[cfg(not(unix))]
+        let _ = path;
+        Ok(None)
+    }
+    pub(crate) fn matches_patch(&self, patch: &Patch, after: bool) -> Result<bool> {
+        ensure!(!patch.edits.is_empty(), "检查点无效");
+        for (i, e) in patch.edits.iter().enumerate() {
+            let expected = if after { &e.after } else { &e.before };
+            if &self.snapshot(&e.path)? != expected {
+                return Ok(false);
+            }
+            if expected.is_some()
+                && let Some(Some(mode)) = patch.modes.get(i)
+                && self.mode(&e.path)? != Some(*mode)
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+    fn write(&self, edit: &Edit, reverse: bool, mode: Option<u32>) -> Result<()> {
         let path = self.policy.contains(&edit.path)?;
         let (expected, value) = if reverse {
             (&edit.after, &edit.before)
@@ -239,6 +290,9 @@ impl Agent {
             (&edit.before, &edit.after)
         };
         ensure!(&self.snapshot(&path)? == expected, "文件已变化，已停止");
+        if expected.is_some() && mode.is_some() {
+            ensure!(self.mode(&path)? == mode, "文件权限已变化，已停止");
+        }
         if let Some(text) = value {
             let parent = path.parent().context("路径无效")?;
             fs::create_dir_all(parent)?;
@@ -249,6 +303,11 @@ impl Agent {
                 file.as_file().set_permissions(fs::metadata(&path)?.permissions())?;
                 file.persist(path)?;
             } else {
+                #[cfg(unix)]
+                if let Some(mode) = mode {
+                    use std::os::unix::fs::PermissionsExt;
+                    file.as_file().set_permissions(fs::Permissions::from_mode(mode & 0o777))?;
+                }
                 file.persist_noclobber(path)?;
             }
         } else {
@@ -257,10 +316,12 @@ impl Agent {
         Ok(())
     }
     fn change(&self, patch: &Patch, reverse: bool) -> Result<()> {
+        ensure!(self.matches_patch(patch, reverse)?, "文件内容或权限已变化，已停止");
+        let mode = |i: usize| patch.modes.get(i).copied().flatten();
         for (i, e) in patch.edits.iter().enumerate() {
-            if let Err(err) = self.write(e, reverse) {
-                for old in patch.edits[..i].iter().rev() {
-                    self.write(old, !reverse).context("部分文件未能恢复")?;
+            if let Err(err) = self.write(e, reverse, mode(i)) {
+                for (j, old) in patch.edits[..i].iter().enumerate().rev() {
+                    self.write(old, !reverse, mode(j)).context("部分文件未能恢复")?;
                 }
                 return Err(err);
             }
@@ -294,6 +355,7 @@ impl Agent {
                 "sudo", "su", "doas", "curl", "wget", "ssh", "scp", "git", "security", "openssl", "nc", "netcat"
             ]
             .contains(&program.as_str())
+                || (program == "git" && git_read_only(&args))
                 || self.policy.allow_network,
             "该命令需要工作区网络授权"
         );
@@ -319,6 +381,7 @@ impl Agent {
         ensure!(approved, "命令需要审批");
         ensure!(proposal.cwd == self.policy.root, "命令工作目录不在当前工作区");
         self.propose_command(&proposal.program, proposal.args.clone(), &proposal.reason)?;
+        ensure!(!cancel.load(std::sync::atomic::Ordering::Acquire), "已停止");
         let mut command = self.command(proposal);
         let mut child = command.spawn().with_context(|| format!("无法启动 {}", proposal.program))?;
         let stdout = drain(child.stdout.take().unwrap());
@@ -345,8 +408,24 @@ impl Agent {
     }
     pub(crate) fn command(&self, p: &CommandProposal) -> Command {
         let mut cmd = Command::new(&p.program);
-        cmd.args(&p.args)
-            .current_dir(&self.policy.root)
+        if p.program == "git" && git_read_only(&p.args) {
+            cmd.args([
+                "--no-pager",
+                "--no-optional-locks",
+                "-c",
+                "core.fsmonitor=false",
+                "-c",
+                "core.untrackedCache=false",
+                &p.args[0],
+            ]);
+            if p.args[0] != "status" {
+                cmd.args(["--no-ext-diff", "--no-textconv"]);
+            }
+            cmd.args(&p.args[1..]);
+        } else {
+            cmd.args(&p.args);
+        }
+        cmd.current_dir(&self.policy.root)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -361,6 +440,37 @@ impl Agent {
         }
         cmd
     }
+}
+
+fn generated(path: &Path) -> bool {
+    matches!(
+        path.file_name().and_then(|s| s.to_str()),
+        Some(".git" | "node_modules" | "target" | "dist" | "build" | ".next" | ".cache" | "__pycache__" | ".venv" | "coverage")
+    )
+}
+fn git_read_only(args: &[String]) -> bool {
+    matches!(args.first().map(String::as_str), Some("status" | "diff" | "log"))
+        && args[1..].iter().all(|arg| {
+            matches!(
+                arg.as_str(),
+                "--short"
+                    | "-s"
+                    | "--branch"
+                    | "-b"
+                    | "--porcelain"
+                    | "--cached"
+                    | "--staged"
+                    | "--stat"
+                    | "--name-only"
+                    | "--name-status"
+                    | "--oneline"
+                    | "--no-color"
+                    | "--decorate"
+                    | "HEAD"
+                    | "--"
+                    | "-n"
+            ) || arg.trim_start_matches('-').parse::<u16>().is_ok()
+        })
 }
 
 pub(crate) fn terminate(child: &mut std::process::Child) {
