@@ -33,7 +33,8 @@ export type Definition={name:string;description:string;path?:string;userOnly?:bo
 export type ProjectInfo={rules:string[];agents:Definition[];skills:Definition[];commands:Definition[];hooks:string[];configError?:string}
 export type Todo={content:string;status:'pending'|'in_progress'|'completed'}
 export type Job={target?:string;pending?:boolean;canDetach?:boolean;id:string;title:string;state:'running'|'done'|'failed'|'stopped';output:string;started:number}
-export type Prompt={text:string;attachments:Attachment[];mode:Mode;model:string;effort:Effort;retry?:Entry;side?:boolean}
+export type Prompt={text:string;attachments:Attachment[];mode:Mode;model:string;effort:Effort;retry?:Entry}
+export type SideExchange={id:string;question:string;answer:string;pending?:boolean;error?:string}
 export type Phase='idle'|'thinking'|'streaming'|'approval'|'tool'|'stopping'
 export type AuthState={stage:'restoring'|'signedOut'|'opening'|'waiting'|'exchanging'|'expired'|'offline'|'signedIn'|'signingOut';error?:string;attempt?:string;opened?:boolean;canCopy?:boolean}
 export type PublicState={
@@ -42,7 +43,7 @@ export type PublicState={
   scope:string;workspace:string;trusted:boolean;profile?:Profile;models:Model[];loading?:boolean;authBusy?:boolean;
   session:Summary;effort:Effort;rows:Row[];total:number;phase:Phase;activity?:string;plan?:PlanReview;queuePaused?:boolean;queue:{id:string;text:string;labels:string[];model?:string;mode?:Mode;effort?:Effort}[];changes:Change[];pending?:Approval;
   attachments:Chip[];automatic?:Chip;usage?:SessionUsage;estimated:number;error?:string;notice?:string;recent:Summary[];jobs:Job[];toolNames:string[];skillNames:string[];
-  project?:ProjectInfo;memory?:string;usingMemory?:boolean;rules?:string[];todos?:Todo[];hookEnabled?:boolean;cliReady?:boolean;sideAnswer?:string;stream?:string;streamModel?:string;isTab:boolean;focusMode:boolean;attachOpenFile:boolean;attachSelection:boolean;readApproved:boolean;cloudError?:string;
+  project?:ProjectInfo;memory?:string;usingMemory?:boolean;rules?:string[];todos?:Todo[];hookEnabled?:boolean;cliReady?:boolean;sideThread?:SideExchange[];stream?:string;streamModel?:string;isTab:boolean;focusMode:boolean;attachOpenFile:boolean;attachSelection:boolean;readApproved:boolean;cloudError?:string;
 }
 export type Action={type:string;session?:string;[key:string]:unknown}
 export const isData=(v:unknown):v is Data=>!!v&&typeof v==='object'&&!Array.isArray(v)

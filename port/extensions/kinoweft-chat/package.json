@@ -23,6 +23,7 @@
   ],
   "main": "./dist/extension.cjs",
   "activationEvents": [
+    "onStartupFinished",
     "onView:kinoweft.chat",
     "onWebviewPanel:kinoweft.session",
     "onView:kinoweft.sessions"
@@ -72,6 +73,10 @@
       ]
     },
     "commands": [
+      {"command": "kinoweft.fixTestFailure", "title": "用 KinoWeft 修复测试失败", "icon": "$(sparkle)"},
+      {"command": "kinoweft.openSidebar", "title": "在侧栏中打开聊天", "category": "KinoWeft"},
+      {"command": "kinoweft.quoteSelection", "title": "引用所选文字", "category": "KinoWeft"},
+      {"command": "kinoweft.askAboutSelection", "title": "临时追问所选文字", "category": "KinoWeft"},
       {
         "command": "kinoweft.toggleChat",
         "title": "打开 AI 聊天",
@@ -282,6 +287,16 @@
       }
     ],
     "menus": {
+      "testing/message/context": [
+        {"command": "kinoweft.fixTestFailure", "when": "config.kinoweft.showFixActions && isWorkspaceTrusted", "group": "inline@2"}
+      ],
+      "testing/message/content": [
+        {"command": "kinoweft.fixTestFailure", "when": "config.kinoweft.showFixActions && isWorkspaceTrusted && !testMessage && !testResultOutdated"}
+      ],
+      "webview/context": [
+        {"command": "kinoweft.quoteSelection", "when": "kinoweftSelection", "group": "navigation@1"},
+        {"command": "kinoweft.askAboutSelection", "when": "kinoweftSelection", "group": "navigation@2"}
+      ],
       "editor/context": [
         {
           "command": "kinoweft.acceptChange",
@@ -329,6 +344,9 @@
         }
       ],
       "commandPalette": [
+        {"command": "kinoweft.fixTestFailure", "when": "false"},
+        {"command": "kinoweft.quoteSelection", "when": "false"},
+        {"command": "kinoweft.askAboutSelection", "when": "false"},
         {
           "command": "kinoweft.openSession",
           "when": "false"
@@ -526,6 +544,22 @@
     "configuration": {
       "title": "KinoWeft Chat",
       "properties": {
+        "kinoweft.showFixActions": {
+          "type": "boolean", "default": true, "scope": "application",
+          "description": "在错误、警告和测试失败消息中显示 AI 修复操作。"
+        },
+        "kinoweft.preferredLocation": {
+          "type": "string", "enum": ["sidebar", "panel"], "enumItemLabels": ["侧栏", "编辑器标签页"],
+          "default": "panel", "scope": "application", "description": "选择打开聊天的位置。"
+        },
+        "kinoweft.openSessionsInActiveGroup": {
+          "type": "boolean", "default": false, "scope": "application",
+          "description": "没有聊天分组时，使用当前编辑器分组打开会话。"
+        },
+        "kinoweft.lockEditorGroups": {
+          "type": "boolean", "default": true, "scope": "application",
+          "description": "自动锁定新建的聊天分组，避免普通文件占用聊天区域。"
+        },
         "kinoweft.attachSelection": {
           "type": "boolean",
           "default": true,

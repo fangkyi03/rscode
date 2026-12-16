@@ -138,3 +138,37 @@ test('model rejection is saved with the failed response but never exposes provid
  await assert.rejects(runTurn({session,model,history:db,env,signal:env.signal,steps:1,transport,prompt:{text:'检查',model:modelKey(model),mode:'agent',effort:'default',attachments:[]},hooks:{phase(){},save(){},omitted(){},delta(){}}}),/更换模型/)
  const saved=db.load(session.id).entries.at(-1)!;assert.equal(saved.modelUnavailable,true);assert.doesNotMatch(JSON.stringify(saved),/private upstream/)
 })
+
+test('side questions use conversation context with no tools, isolated drafts, cancellation and history',async t=>{
+ const {session,db,jobs}=fixture(t)
+ const meta={mode:'agent' as const,model:session.model,modelName:model.name,time:1,turn:'t'}
+ session.entries=[{...meta,id:'one',message:{role:'user',content:'original'}},{...meta,id:'two',message:{role:'assistant',content:'first reply'}}]
+ db.save(session)
+ const requests:any[]=[],signals:AbortSignal[]=[]
+ const svc:any={history:db,models:[model],jobs,updated(){},finished(){},transport:{async chat(r:any,signal:AbortSignal,delta:(v:string)=>void){
+  requests.push(r);signals.push(signal);delta('part')
+  if(requests.length===1)await new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true}))
+  return {text:signal.aborted?'late response':'side response',calls:[]}
+ }}}
+ const c=new Conversation(session,svc);c.phase='streaming';c.stream='main';c.attach({kind:'text',label:'draft',body:'private draft',id:'file'})
+ const first=c.askSide('explain');assert.equal(c.asking,true);assert.equal(c.sideThread[0].answer,'part')
+ await c.askSide('another');await first
+ assert.equal(signals[0].aborted,true);assert.equal(signals[1].aborted,false);assert.equal(c.asking,false)
+ assert.deepEqual(requests[1].tools,[]);assert.deepEqual(requests[1].messages.slice(1).map((m:any)=>m.content),['original','first reply','another'])
+ assert.equal(c.sideThread[0].error,'已取消');assert.equal(c.sideThread[1].answer,'side response');assert.equal(c.stream,'main');assert.equal(c.phase,'streaming')
+ assert.equal(c.attachments.length,1);assert.equal(c.queue.length,0);assert.equal(session.entries.length,2);assert.equal(db.load(session.id).entries.length,2)
+ c.stopSide(true);assert.equal(c.sideThread.length,0);c.dispose()
+})
+
+import {failureDetails,problemDetails,relevantProblems} from '../src/fixes.ts'
+test('fix action selects matching diagnostics and reports codes, related files and dirty state',()=>{
+ const range:any={start:{line:3,character:5},intersection:()=>true,isEqual:(v:any)=>v===range}
+ const issue={severity:0,source:'ts',code:{value:100},message:'missing value',range,relatedInformation:[{location:{uri:'ref',range},message:'declared here'},{location:{uri:'excluded',range},message:'private note'}]}
+ const matches=relevantProblems([{...issue,range:{...range,isEqual:()=>false}},{...issue,severity:2},issue] as any,range)
+ assert.deepEqual(matches,[issue]);const detail=problemDetails('demo.ts',matches,true,u=>String(u)==='ref'?'types.ts':undefined)
+ assert.match(detail,/未保存/);assert.match(detail,/demo.ts:4:6 \(ts 100\)/);assert.match(detail,/types.ts:4:6 declared here/);assert.doesNotMatch(detail,/private note/)
+})
+test('failed test attachments include diff output and redact sensitive test values',()=>{
+ const detail=failureDetails({test:{label:'$(bug) parser'},message:{message:{value:'bad result'},expectedOutput:'expected',actualOutput:'password=private-text'}},'demo.test.ts:4')!
+ assert.match(detail,/测试用例 parser/);assert.match(detail,/demo.test.ts:4/);assert.match(detail,/预期输出\nexpected/);assert.match(detail,/实际输出\npassword=\[已隐藏\]/);assert.doesNotMatch(detail,/private-text/);assert.equal(failureDetails({message:null}),undefined)
+})

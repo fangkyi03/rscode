@@ -83,7 +83,7 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
     }
     const open=[...this.frames].find(f=>f.panel&&f.run===run)
     if(open?.panel){open.panel.reveal();this.markRead(open);this.post(open,{type:'focus'});return}
-    if(tab)return this.tab(run)
+    if(tab||setting<string>('preferredLocation','panel')==='panel'){await this.tab(run);return}
     await this.reveal();check(gen===this.generation&&this.sidebar,'会话不可用');this.show(this.sidebar,run)
   }
   private markRead(f:Frame){
@@ -154,7 +154,7 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
   private defaultModel(){const saved=this.ctx.globalState.get<string>('model.'+this.history.scope);const next=this.models.find(m=>modelKey(m)===saved)??this.models.find(m=>m.tools)??this.models[0];return next?modelKey(next):''}
   private create(session?:Session){
     const s=session??newSession(this.defaultModel(),setting<Mode>('defaultMode','agent'));if(!s.revision&&!s.parent)s.effort=this.preferred(s.model);else if(this.models.length)s.effort=effortFor(this.models.find(m=>modelKey(m)===s.model),s.effort);const r=new Conversation(s,this);this.active.set(s.id,r)
-    if(this.active.size>16)for(const [id,run] of this.active){if(!run.running&&!this.delegation.hasRunning(id)&&!run.queue.length&&!run.attachments.length&&!this.jobs.list(id).some(j=>j.state==='running')&&run!==r&&![...this.frames].some(f=>f.run===run)){this.delegation.remove(id);run.dispose();this.active.delete(id);break}}
+    if(this.active.size>16)for(const [id,run] of this.active){if(!run.running&&!run.asking&&!this.delegation.hasRunning(id)&&!run.queue.length&&!run.attachments.length&&!this.jobs.list(id).some(j=>j.state==='running')&&run!==r&&![...this.frames].some(f=>f.run===run)){this.delegation.remove(id);run.dispose();this.active.delete(id);break}}
     return r
   }
   private get(id:string){return this.active.get(id)??this.create(this.history.load(id))}
@@ -178,7 +178,7 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
   private push(f:Frame){
     if(!f.ready||f.gone||this.disposed)return
     const r=f.run,s=r.session,auto=this.automatic(r),latest=s.entries.findLast(e=>e.usage)?.usage
-    const state:PublicState={auth:this.auth,localLogin:this.transport.gateway.localLogin,project:this.project.info,memory:this.trusted?this.memory:'',usingMemory:r.usingMemory,rules:r.rules.map(a=>a.label),todos:r.todos,hookEnabled:r.hookEnabled,cliReady:this.cliReady,scope:this.history.scope,workspace:path.basename(this.root),trusted:this.trusted,models:this.models,loading:this.loading,authBusy:!!this.login,profile:this.profile,session:summary(s),effort:s.effort,...messagePage(s.entries,f.at),scrollToBottomOnSend:setting('scrollToBottomOnSend',true),contextUsageThreshold:setting('contextUsageThreshold',50),showMessageTimestamps:setting('showMessageTimestamps',true),pinPrompt:setting('pinPrompt',true),useCtrlEnterToSend:setting('useCtrlEnterToSend',false),escapeStopsGeneration:setting('escapeStopsGeneration',true),enableNewConversationShortcut:setting('enableNewConversationShortcut',false),enableReopenClosedSessionShortcut:setting('enableReopenClosedSessionShortcut',true),total:s.entries.length,activity:r.activity,phase:r.phase,stream:r.stream,streamModel:r.streamModel,changes:r.changes,pending:r.pending?{...r.pending,proposal:undefined}:undefined,plan:r.session.plan,queuePaused:r.queuePaused,queue:r.queue.map(q=>({id:q.id,text:q.prompt.text,mode:q.prompt.mode,model:q.prompt.model,effort:q.prompt.effort,labels:q.prompt.attachments.map(a=>a.label)})),automatic:auto?chip(auto):undefined,attachments:r.attachments.map(chip),usage:sessionUsage(s.entries),estimated:latest?latest.input_tokens+latest.output_tokens:estimate(r.stream),error:r.error,notice:r.notice,recent:!s.entries.length&&this.profile?this.history.search('',false,0,6).map(m=>({...m,running:this.active.get(m.id)?.running,pending:!!(this.active.get(m.id)?.pending||this.active.get(m.id)?.session.plan||m.pending)})):[],jobs:[...this.delegation.list(s.id),...this.jobs.list(s.id)],toolNames:this.configured,skillNames:this.project.info.skills.map(v=>v.name),sideAnswer:r.sideAnswer,isTab:!!f.panel,focusMode:this.focusMode,attachOpenFile:setting('attachOpenFile',true),attachSelection:setting('attachSelection',true),readApproved:r.readApproved,cloudError:this.cloudError}
+    const state:PublicState={auth:this.auth,localLogin:this.transport.gateway.localLogin,project:this.project.info,memory:this.trusted?this.memory:'',usingMemory:r.usingMemory,rules:r.rules.map(a=>a.label),todos:r.todos,hookEnabled:r.hookEnabled,cliReady:this.cliReady,scope:this.history.scope,workspace:path.basename(this.root),trusted:this.trusted,models:this.models,loading:this.loading,authBusy:!!this.login,profile:this.profile,session:summary(s),effort:s.effort,...messagePage(s.entries,f.at),scrollToBottomOnSend:setting('scrollToBottomOnSend',true),contextUsageThreshold:setting('contextUsageThreshold',50),showMessageTimestamps:setting('showMessageTimestamps',true),pinPrompt:setting('pinPrompt',true),useCtrlEnterToSend:setting('useCtrlEnterToSend',false),escapeStopsGeneration:setting('escapeStopsGeneration',true),enableNewConversationShortcut:setting('enableNewConversationShortcut',false),enableReopenClosedSessionShortcut:setting('enableReopenClosedSessionShortcut',true),total:s.entries.length,activity:r.activity,phase:r.phase,stream:r.stream,streamModel:r.streamModel,changes:r.changes,pending:r.pending?{...r.pending,proposal:undefined}:undefined,plan:r.session.plan,queuePaused:r.queuePaused,queue:r.queue.map(q=>({id:q.id,text:q.prompt.text,mode:q.prompt.mode,model:q.prompt.model,effort:q.prompt.effort,labels:q.prompt.attachments.map(a=>a.label)})),automatic:auto?chip(auto):undefined,attachments:r.attachments.map(chip),usage:sessionUsage(s.entries),estimated:latest?latest.input_tokens+latest.output_tokens:estimate(r.stream),error:r.error,notice:r.notice,recent:!s.entries.length&&this.profile?this.history.search('',false,0,6).map(m=>({...m,running:this.active.get(m.id)?.running,pending:!!(this.active.get(m.id)?.pending||this.active.get(m.id)?.session.plan||m.pending)})):[],jobs:[...this.delegation.list(s.id),...this.jobs.list(s.id)],toolNames:this.configured,skillNames:this.project.info.skills.map(v=>v.name),sideThread:r.sideThread,isTab:!!f.panel,focusMode:this.focusMode,attachOpenFile:setting('attachOpenFile',true),attachSelection:setting('attachSelection',true),readApproved:r.readApproved,cloudError:this.cloudError}
     if(f.panel)f.panel.title=s.title||'KinoWeft Chat'
     this.post(f,{type:'state',state})
   }
@@ -247,25 +247,78 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
   }
   async resolveWebviewView(view:vscode.WebviewView){const cleanup=await this.attachFrame(view.webview);if(cleanup)view.onDidDispose(cleanup);if(this.sidebar)this.sidebar.view=view;view.onDidChangeVisibility(()=>{if(view.visible&&this.sidebar){this.markRead(this.sidebar);this.push(this.sidebar);void this.syncLogin()}})}
   async deserializeWebviewPanel(panel:vscode.WebviewPanel,state?:{id?:string}){await this.attachFrame(panel.webview,panel,state?.id)}
-  async tab(run?:Conversation){const panel=vscode.window.createWebviewPanel(viewType,run?.session.title||'KinoWeft Chat',vscode.ViewColumn.Beside,{retainContextWhenHidden:true,enableScripts:true});panel.iconPath=resource(this.ctx,'media','icon.png');await this.attachFrame(panel.webview,panel,undefined,run)}
+  private panelFrame(){
+    const panels=[...this.frames].filter(frame=>frame.panel&&!frame.gone)
+    return panels.find(f=>f.panel?.active)??panels.find(f=>f.run.session.id===this.currentId)??panels.find(f=>f.panel?.visible)??panels.at(-1)
+  }
+  async tab(run?:Conversation){
+    const existing=run&&[...this.frames].find(f=>f.panel&&f.run===run)
+    if(existing?.panel){existing.panel.reveal();this.post(existing,{type:'focus'});return existing}
+    const column=this.panelFrame()?.panel?.viewColumn??(setting('openSessionsInActiveGroup',false)?vscode.ViewColumn.Active:vscode.ViewColumn.Beside)
+    const previous=new Set(vscode.window.tabGroups.all.map(group=>group.viewColumn))
+    const panel=vscode.window.createWebviewPanel(viewType,run?.session.title||'KinoWeft Chat',column,{retainContextWhenHidden:true,enableScripts:true})
+    panel.iconPath=resource(this.ctx,'media','icon.png');this.attachFrame(panel.webview,panel,undefined,run)
+    if(column===vscode.ViewColumn.Beside&&setting('lockEditorGroups',true)){
+      const lock=()=>{
+        const group=vscode.window.tabGroups.activeTabGroup
+        if(!panel.active||!panel.viewColumn||previous.has(panel.viewColumn)||group.viewColumn!==panel.viewColumn||group.tabs.length!==1)return
+        const input=group.activeTab?.input
+        if(!(input instanceof vscode.TabInputWebview)||![viewType,'mainThreadWebview-'+viewType].includes(input.viewType))return
+        void vscode.commands.executeCommand('workbench.action.lockEditorGroup')
+      }
+      const timer=setTimeout(()=>{listener.dispose();lock()},250)
+      const listener=panel.onDidDispose(()=>clearTimeout(timer))
+    }
+    const frame=[...this.frames].find(f=>f.panel===panel);check(frame,'无法打开会话');return frame
+  }
+  async openAt(location:'sidebar'|'panel'){
+    await vscode.workspace.getConfiguration('kinoweft').update('preferredLocation',location,vscode.ConfigurationTarget.Global)
+    if(location==='panel'){await this.tab();return}
+    await this.reveal()
+  }
+  private async targetFrame(newChat=false){
+    if(setting<string>('preferredLocation','panel')==='sidebar'){
+      return this.focusSidebar()
+    }
+    const current=this.panelFrame()
+    if(!newChat&&current?.panel){current.panel.reveal();return current}
+    return this.tab(newChat?undefined:this.sidebar?.run)
+  }
+  async fix(item:Attachment){
+    const signal=this.lifetime.signal
+    await this.init;signal.throwIfAborted();this.guard()
+    const f=await this.targetFrame();signal.throwIfAborted()
+    check(this.profile,'请先登录，再从原位置执行修复');check(!f.run.pending&&!f.run.session.plan,'请先完成当前审批')
+    f.run.attach(item)
+    this.post(f,{type:'focus'})
+    this.post(f,{type:'snippet',session:f.run.session.id,text:item.label.endsWith('测试失败')?'请修复这个失败的测试，并重新运行验证。':'请修复这些诊断问题并验证结果。'})
+  }
   private async focusEditor(){
     const editor=vscode.window.visibleTextEditors.find(e=>e.document.uri.scheme==='file')
     if(editor)await vscode.window.showTextDocument(editor.document,{viewColumn:editor.viewColumn,preserveFocus:false})
     else await vscode.commands.executeCommand('workbench.action.focusActiveEditorGroup')
+  }
+  selection(action:string,context:unknown){
+    if(!isData(context)||typeof context.kinoweftSelection!=='string')return
+    for(const f of this.frames)if(f.run.session.id===context.kinoweftSession&&f.ready&&!f.gone){
+      this.post(f,{type:'selection',session:f.run.session.id,token:context.kinoweftSelection,action})
+    }
   }
   async shortcut(action:string){
     const active=[...this.frames].find(f=>f.panel?.active)
     const current=active??this.sidebar
     if(action==='toggleFocus'){
       if(active||current?.focused)return this.focusEditor()
-      return this.reveal()
+      return this.reveal('')
     }
-    if(!current){await this.reveal()}
-    const f=active??this.sidebar;if(!f)return
+    const f=current??await this.targetFrame()
     if(action==='new')return this.show(f,this.create())
     if(action==='plan'){const plan=f.run.session.plan;if(plan)this.review(f.run,plan);else this.tip(f,'当前没有待审阅的计划');return}
     if(action==='changes')return this.post(f,{type:'screen',name:'changes'})
     this.post(f,{type:'shortcut',action})
+  }
+  private async focusSidebar(){
+    await vscode.commands.executeCommand(mainView+'.focus');return this.sidebar??await new Promise<Frame>((resolve,reject)=>{const timer=setTimeout(()=>{this.waiting=this.waiting.filter(v=>v!==done);reject(new Error('未能打开 AI 聊天视图'))},10000);const done=(f:Frame)=>{clearTimeout(timer);resolve(f)};this.waiting.push(done)})
   }
   async reveal(action?:string,uri?:vscode.Uri){
     const source=vscode.window.activeTextEditor,signal=this.lifetime.signal
@@ -274,7 +327,9 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
     // Capture the active editor before focus moves to the webview.
     const selected=['add','explain','review'].includes(action??'')?await (other?this.bridge.attach(other,signal):this.bridge.current(true,signal)):undefined
     signal.throwIfAborted()
-    await vscode.commands.executeCommand(mainView+'.focus');const f=this.sidebar??await new Promise<Frame>((resolve,reject)=>{const timer=setTimeout(()=>{this.waiting=this.waiting.filter(v=>v!==done);reject(new Error('未能打开 AI 聊天视图'))},10000);const done=(f:Frame)=>{clearTimeout(timer);resolve(f)};this.waiting.push(done)})
+    const f=action===undefined?await this.focusSidebar():await this.targetFrame(action==='new')
+    signal.throwIfAborted()
+    if(action==='new'&&f.panel)return
     if(action==='new')this.show(f,this.create());else if(action==='history'||action==='settings')this.post(f,{type:'screen',name:action});else if(action==='login'||action==='logout'||action==='account')this.post(f,{type:'screen',name:action})
     else if(selected){
       signal.throwIfAborted();const r=f.run;check(!r.session.plan&&!r.pending,'请先完成当前审批')
@@ -289,7 +344,7 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
   dispose(){this.disposed=true;this.tree?.dispose();this.watching?.dispose();this.delegation.clear();this.currentId='';this.generation++;this.refreshId++;this.lifetime.abort();this.login?.abort();this.status.dispose();this.bridge.dispose();for(const r of this.active.values())r.dispose();this.history.close();this.frames.clear()}
   private canSwitch(){
     check(!this.login&&!['restoring','signingOut'].includes(this.auth.stage),'请等待当前登录操作完成')
-    check(![...this.active.values()].some(r=>r.running||r.queue.length||this.delegation.hasRunning(r.session.id)||this.jobs.list(r.session.id).some(j=>j.state==='running')),'请先停止运行中的任务并清空队列')
+    check(![...this.active.values()].some(r=>r.running||r.asking||r.queue.length||this.delegation.hasRunning(r.session.id)||this.jobs.list(r.session.id).some(j=>j.state==='running')),'请先停止运行中的任务并清空队列')
   }
   private async signIn(f:Frame){
     this.canSwitch()
@@ -374,8 +429,8 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
   private async send(f:Frame,m:Action){
     const r=f.run,s=r.session;check(this.profile,'请先登录后台再发送消息');check(!f.showingHistory,'请先选择或返回一段会话');check(!this.login,'请等待登录完成')
     let text=typeof m.text==='string'?m.text.trim():''
-    const match=text.match(/^\/(plan|agent|btw)(?:\s+|$)/),side=match?.[1]==='btw'
-    const mode=side||!this.trusted||!r.model?.tools?'ask':match?(match[1] as Mode):s.mode==='ask'?'agent':s.mode;if(match)text=text.slice(match[0].length)
+    const match=text.match(/^\/(plan|agent)(?:\s+|$)/)
+    const mode=!this.trusted||!r.model?.tools?'ask':match?(match[1] as Mode):s.mode==='ask'?'agent':s.mode;if(match)text=text.slice(match[0].length)
     const auto=this.automatic(r);check(!m.auto||auto?.id===m.auto,'选区已变化，请确认后重新发送')
     const attachments=[...r.attachments.filter(a=>!a.reference||hasReference(text,a.reference)),...r.rules]
     if(r.usingMemory&&this.memory)attachments.push({id:randomUUID(),kind:'memory',label:'项目记忆',body:this.memory})
@@ -387,7 +442,7 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
     }
     if(auto&&m.auto===auto.id)attachments.push(auto)
     if(attachments.some(a=>a.kind!=='image'))this.guard()
-    r.submit({text,attachments,mode,model:s.model,effort:s.effort,side});r.attachments=[];r.exclude='';this.post(f,{type:'accepted',session:s.id});this.push(f)
+    r.submit({text,attachments,mode,model:s.model,effort:s.effort});r.attachments=[];r.exclude='';this.post(f,{type:'accepted',session:s.id});this.push(f)
   }
   private async handle(f:Frame,m:Action){
     if(f.gone||this.disposed)return
@@ -399,7 +454,13 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
     switch(m.type){
       case 'screen':f.showingHistory=m.name==='history';break
       case 'new':this.show(f,this.create(newSession(s.model,setting<Mode>('defaultMode','agent'))));break
-      case 'tab':await this.tab(r);break
+      case 'tab':case 'sidebar':{
+        const location=m.type==='tab'?'panel':'sidebar'
+        await vscode.workspace.getConfiguration('kinoweft').update('preferredLocation',location,vscode.ConfigurationTarget.Global)
+        const target=location==='panel'?await this.tab(r):await this.focusSidebar()
+        if(target.run!==r&&this.active.get(s.id)===r)this.show(target,r)
+        break
+      }
       case 'history':{const offset=typeof m.offset==='number'&&Number.isSafeInteger(m.offset)&&m.offset>0?Math.min(m.offset,1000000):0;const rows=this.summaries(String(m.query||''),m.archived===true,offset);this.post(f,{type:'history',session:s.id,items:rows.slice(0,50),offset,more:rows.length>50,request:m.request});break}
       case 'load':{const next=this.get(id);if(next.session.archived){if(await vscode.window.showInformationMessage('恢复并打开此会话？','恢复')!=='恢复')return;check(this.active.get(id)===next&&!f.gone,'会话已切换');next.session.archived=false;next.save()}this.show(f,next);break}
       case 'manage':await this.manage(f,id);break
@@ -446,6 +507,12 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
         if(auto&&(auto.id===id||a?.path===auto.path))r.exclude=auto.id
         r.attachments=r.attachments.filter(a=>a.id!==id);r.notify();break
       }
+      case 'side':{
+        check(!this.login&&!f.showingHistory,'请先返回聊天')
+        await r.askSide(required(m.text,20000));break
+      }
+      case 'stopSide':r.stopSide();break
+      case 'clearSide':r.stopSide(true);break
       case 'send':await this.send(f,m);break
       case 'stop':r.stop();break
       case 'dequeue':r.removeQueued(id);break
@@ -573,7 +640,31 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
 }
 export function activate(ctx:vscode.ExtensionContext){
   const host=new Host(ctx);ctx.subscriptions.push(host,vscode.window.registerWebviewViewProvider(mainView,host,{webviewOptions:{retainContextWhenHidden:true}}),vscode.window.registerWebviewPanelSerializer(viewType,host))
-  for(const [name,action] of Object.entries({toggleChat:'',addContext:'add',newChat:'new',explain:'explain',review:'review',history:'history',settings:'settings',signIn:'login',signOut:'logout',account:'account',openTab:'tab'}))ctx.subscriptions.push(vscode.commands.registerCommand('kinoweft.'+name,(uri?:vscode.Uri)=>(action==='tab'?host.tab():host.reveal(action,uri)).catch(e=>vscode.window.showErrorMessage(err(e)))))
+  for(const [name,action] of Object.entries({toggleChat:'',addContext:'add',newChat:'new',explain:'explain',review:'review',history:'history',settings:'settings',signIn:'login',signOut:'logout',account:'account',openTab:'tab',openSidebar:'sidebar'}))ctx.subscriptions.push(vscode.commands.registerCommand('kinoweft.'+name,(uri?:vscode.Uri)=>(action==='tab'?host.openAt('panel'):action==='sidebar'?host.openAt('sidebar'):host.reveal(action,uri instanceof vscode.Uri?uri:undefined)).catch(e=>vscode.window.showErrorMessage(err(e)))))
+  const enabled=()=>setting('showFixActions',true)&&host.trusted
+  const title='用 KinoWeft 修复'
+  ctx.subscriptions.push(vscode.languages.registerCodeActionsProvider({scheme:'file'},{provideCodeActions(doc,range,context){
+    if(!enabled()||!host.bridge.relative(doc.uri))return []
+    const issues=context.diagnostics.filter(d=>d.severity<=vscode.DiagnosticSeverity.Warning&&d.range.intersection(range))
+    if(!issues.length)return []
+    const invoked=context.triggerKind===vscode.CodeActionTriggerKind.Invoke
+    if(context.only){
+      if(!context.only.contains(vscode.CodeActionKind.QuickFix)||!invoked||range.isEmpty||!issues.some(d=>d.range.isEqual(range)))return []
+    }else{
+      if(!(range instanceof vscode.Selection))return []
+      if(invoked&&vscode.languages.getDiagnostics(doc.uri).some(d=>!d.range.intersection(range)&&(d.range.start.line===range.end.line||d.range.end.line===range.end.line)))return []
+    }
+    const fix=new vscode.CodeAction(title,vscode.CodeActionKind.QuickFix)
+    fix.diagnostics=issues;fix.command={command:'kinoweft.fixProblem',title,arguments:[doc.uri,range]};return [fix]
+  }},{providedCodeActionKinds:[vscode.CodeActionKind.QuickFix]}))
+  ctx.subscriptions.push(vscode.commands.registerCommand('kinoweft.fixProblem',async(uri,range)=>{
+    if(!enabled()||!(uri instanceof vscode.Uri)||!(range instanceof vscode.Range))return
+    try{await host.fix(host.bridge.problem(uri,range))}catch(e){void vscode.window.showErrorMessage(err(e))}
+  }),vscode.commands.registerCommand('kinoweft.fixTestFailure',async value=>{
+    if(!enabled())return
+    try{await host.fix(host.bridge.failure(value))}catch(e){void vscode.window.showErrorMessage(err(e))}
+  }))
+  for(const name of ['quoteSelection','askAboutSelection'])ctx.subscriptions.push(vscode.commands.registerCommand('kinoweft.'+name,context=>host.selection(name,context)))
   for(const name of ['toggleFocus','previousPrompt','nextPrompt','lastMessage','focusView','changes','plan','new'])ctx.subscriptions.push(vscode.commands.registerCommand('kinoweft.'+name,()=>host.shortcut(name).catch(e=>vscode.window.showErrorMessage(err(e)))))
   ctx.subscriptions.push(vscode.commands.registerCommand('kinoweft.reopenClosedSession',()=>host.reopenClosedSession().catch(e=>vscode.window.showErrorMessage(err(e)))))
   ctx.subscriptions.push(vscode.commands.registerCommand('kinoweft.addPlanComment',()=>host.addPlanComment().catch(e=>vscode.window.showErrorMessage(err(e)))))

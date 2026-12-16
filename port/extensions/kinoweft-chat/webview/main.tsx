@@ -12,7 +12,7 @@ import {EffortControl} from './effort.tsx'
 import {ModelMenu} from './model-menu.tsx'
 import {Find} from './find.tsx'
 import {ApprovalBox} from './approval.tsx'
-import {Markdown} from './markdown.tsx'
+import {ReplySelection,SidePanel} from './side.tsx'
 import './style.css'
 declare function acquireVsCodeApi():{postMessage:(m:Action)=>void;getState:()=>{drafts?:Record<string,string>;id?:string}|undefined;setState:(data:unknown)=>void}
 const vscode=acquireVsCodeApi(),saved=vscode.getState()??{},drafts=saved.drafts??{}
@@ -28,6 +28,7 @@ const modeOrder:Mode[]=['agent','edits','plan']
 const nextMode=(mode:Mode)=>modeOrder[(modeOrder.indexOf(mode)+1)%modeOrder.length]
 const descriptions={ask:'当前工作区或模型无法使用工具',plan:'读取和分析代码，先审阅方案',agent:'逐项确认修改和命令',edits:'自动应用普通文件编辑，命令仍需确认'}
 function App(){
+ const [side,showSide]=useState(false),[sideDraft,writeSide]=useState('')
  const [recall]=useState(()=>new Recall())
  const [searchingFiles,setSearchingFiles]=useState(false)
  const [mention,setMention]=useState<ReturnType<typeof mentionAt>>()
@@ -85,8 +86,9 @@ function App(){
   const receive=(e:MessageEvent)=>{const m=e.data
    if(m.type==='state'){
     const v=m.state as PublicState;const changed=current.current!==v.session.id
+    if(changed||!v.profile){showSide(false);writeSide('')}
     if(changed){recall.reset();rename(false);if(state.current&&state.current.scope!==v.scope)for(const k of Object.keys(drafts))delete drafts[k];attaching.current.clear();fileRequest.current++;setMention(undefined);matches([]);current.current=v.session.id;change(drafts[v.session.id]??'');page('');showRewind(undefined);bottom();submitted.current=''}
-    if(state.current?.pending?.id!==v.pending?.id||state.current?.plan?.id!==v.plan?.id){if(v.pending||v.plan){showRewind(undefined);popup('');open('');send('screen',{name:''});bottom()}else focus()}
+    if(state.current?.pending?.id!==v.pending?.id||state.current?.plan?.id!==v.plan?.id){if(v.pending||v.plan){showSide(false);showRewind(undefined);popup('');open('');send('screen',{name:''});bottom()}else focus()}
     if(v.profile&&v.auth?.stage==='signedIn'&&['waiting','opening','exchanging'].includes(state.current?.auth?.stage||''))page('')
     state.current=v;set(v)
    }else if(m.type==='accepted'&&m.session===current.current){recall.reset();if(submitted.current===drafts[current.current])change('');submitted.current='';popup('');focus();if(state.current?.scrollToBottomOnSend!==false)bottom()}
@@ -116,6 +118,7 @@ function App(){
   const key=(e:KeyboardEvent)=>{
    if(e.defaultPrevented||e.isComposing||e.keyCode===229||composing.current)return
    const v=state.current,cmd=e.metaKey||e.ctrlKey
+   if(side&&e.key==='Escape'){e.preventDefault();showSide(false);focus();return}
    if(cmd&&e.key==='Escape'&&v?.profile){e.preventDefault();send(e.shiftKey?'newTab':'editorFocus');return}
    if(menu==='mode'&&v&&e.shiftKey&&e.key==='Tab'){
      e.preventDefault();if(!e.repeat)send('mode',{mode:nextMode(v.session.mode)});return
@@ -143,7 +146,7 @@ function App(){
    else if(e.key.toLowerCase()==='n'&&!e.shiftKey&&v.enableNewConversationShortcut){e.preventDefault();send('new')}
   }
   window.addEventListener('keydown',key);return()=>window.removeEventListener('keydown',key)
- },[menu,screen,rewind])
+ },[menu,screen,rewind,side])
  useEffect(()=>{if(mention&&menu==='files'){const request=fileRequest.current;const timer=setTimeout(()=>send('files',{query:mention.query,request}),85);return()=>clearTimeout(timer)}},[mention,menu])
  useEffect(()=>{
    if(!menu)return
@@ -161,6 +164,16 @@ function App(){
  const model=s.models.find(m=>modelKey(m)===s.session.model),busy=s.phase!=='idle',isEmpty=!s.rows.length&&!s.stream&&!busy
  const toggle=(key:string)=>{if(screen==='history'){open('');send('screen',{name:''})}popup(menu===key?'':key);highlight(0);if(key!=='model'||menu===key)focus()}
  const pick=(id:string)=>{send('load',{id});page('')}
+ const openSide=()=>{popup('');showSide(true)}
+ const useSelection=(text:string,ask:boolean)=>{
+   const quote=text.split('\n').map(line=>'> '+line).join('\n')+'\n\n'
+   if(ask){
+     if(quote.length+sideDraft.length>20000){notify('引用过长，请缩小选区');return}
+     writeSide(quote+sideDraft);openSide()
+   }else{
+     change(quote+draft);popup('');insertedCaret.current=quote.length+draft.length;focus()
+   }
+ }
  const cmd=(name:string)=>{popup('');if(['model','commands','attach','mode','effort'].includes(name)){toggle(name);return}
    if(name==='clear'){send('new');return}
    if(name==='resume'){page('history');return}
@@ -168,7 +181,7 @@ function App(){
    if(name==='context'){toggle('context');return}
    if(name==='status'){page('account');return}if(name==='login'||name==='logout'){page(name);return}
    if(['memory','agents','skills','hooks'].includes(name)){page('project');return}
-   if(['plan','agent','edits'].includes(name))send('mode',{mode:name});else if(['history','find','bookmarks','changes','tasks','account','mcp','permissions','settings'].includes(name))page(name);else if(name==='btw'){change('/btw ');focus()}else send(name)
+   if(['plan','agent','edits'].includes(name))send('mode',{mode:name});else if(['history','find','bookmarks','changes','tasks','account','mcp','permissions','settings'].includes(name))page(name);else if(name==='btw')openSide();else send(name)
  }
  const findMention=(v:string,caret:number)=>{
    fileRequest.current++;matches([]);highlight(0)
@@ -191,10 +204,17 @@ function App(){
  const choose=(n:string)=>{if(menu==='files'){
    if(!mention)return
    const reference=referenceName(n);insert(reference,mention);attaching.current.add(reference);send('attach',{kind:'mention',path:n})
- }else{if(draft.startsWith('/'))change('');if(s.project?.commands.some(d=>d.name===n)&&!commands.some(x=>x[0]===n)){change('/'+n+' ');popup('')}else if(s.skillNames.includes(n)&&!commands.some(x=>x[0]===n)){send('attach',{kind:'skill',path:n});popup('')}else cmd(n)}if(n!=='rename'&&n!=='model'&&n!=='history'&&n!=='resume')focus()}
+ }else{if(draft.startsWith('/'))change('');if(s.project?.commands.some(d=>d.name===n)&&!commands.some(x=>x[0]===n)){change('/'+n+' ');popup('')}else if(s.skillNames.includes(n)&&!commands.some(x=>x[0]===n)){send('attach',{kind:'skill',path:n});popup('')}else cmd(n)}if(n!=='btw'&&n!=='rename'&&n!=='model'&&n!=='history'&&n!=='resume')focus()}
  const submit=()=>{if(composing.current)return
    if(['files','commands'].includes(menu)&&choices[idx]){choose(choices[idx][0]);return}
    if(menu==='files')return
+   const btw=draft.trim().match(/^\/btw(?:\s+([\s\S]+))?$/)
+   if(btw){
+     if(btw[1]&&!model){toggle('model');return}
+     if(btw[1]?.length>20000){notify('临时追问过长，请拆分问题');return}
+     if(btw[1])send('side',{text:btw[1]})
+     change('');openSide();return
+   }
    if(attaching.current.size){notify('正在添加引用，请稍后发送');return}
    if(!draft.trim()&&!s.attachments.length)return
    const view=draft.trim().match(/^\/focus(?:\s+(.+))?$/s)
@@ -222,7 +242,6 @@ function App(){
  const welcome=<Start s={s} send={send}/>
  const content=<div ref={body} class={'transcript'+(s.isTab?' editor':'')} tabIndex={0} aria-label="会话内容" onScroll={e=>{const el=e.currentTarget;stick.current=el.scrollTop+el.clientHeight>el.scrollHeight-60;scrollAway(!stick.current)}} onClick={()=>popup('')}><div class={isEmpty?'column centered':'thread'}>
    {isEmpty?welcome:<>{(s.earlier??s.total>s.rows.length)&&<button class="link" onClick={()=>send('earlier')}>查看更早的消息</button>}<Turns s={s} send={send} models={()=>toggle('model')} open={rewind?.id} rewind={showRewind}/>{s.later&&<button class="link" onClick={()=>send('later')}>查看后续消息</button>}</>}
-   {s.sideAnswer&&<article class="aside"><small>临时回答 · 不写入历史</small><Markdown body={s.sideAnswer} send={send}/></article>}
    {busy&&s.phase!=='approval'&&<Activity s={s}/>}
  </div></div>
  const history=screen==='history'&&<HistoryMenu s={s} page={page} send={send} query={q} onQuery={v=>{resetHistory();search(v)}} items={items} archived={archived} onArchive={v=>{resetHistory();archive(v)}} hasMore={hasMore} more={()=>send('history',{query:q,archived,offset:items.length,request:++historyRequest.current})}/>
@@ -236,7 +255,7 @@ function App(){
  const levels=supportedEfforts(model)
  const percent=model?Math.min(100,Math.round(s.estimated/model.context*100)):0
  const pop=menu&&<div key="popup" class={'popup '+(menu==='more'?'top':menu)} role={menu==='model'?'dialog':'menu'} aria-label={menu==='mode'?'权限模式':menu==='attach'?'添加上下文':menu==='commands'?'命令与技能':menu==='effort'?'思考强度':menu==='model'?'选择模型':undefined}>{
-   menu==='more'?<>{!s.isTab&&menuItem('在编辑器中打开',<PanelTopOpen/>,()=>send('tab'))}{menuItem('搜索此会话',<Search/>,()=>page('find'))}{menuItem('书签',<Bookmark/>,()=>page('bookmarks'))}{menuItem(s.focusMode?'退出精简视图':'精简视图',<Layers/>,()=>send('focus'),'Ctrl+Alt+F',s.focusMode)}{menuItem('文件更改',<FileText/>,()=>page('changes'))}{menuItem('任务与进程',<Terminal/>,()=>page('tasks'))}{menuItem('项目记忆与助手',<BookOpen/>,()=>page('project'))}{menuItem('会话操作',<Ellipsis/>,()=>send('manage',{id:s.session.id}))}{menuItem('导出 Markdown',<ArrowUpRight/>,()=>send('export'))}{menuItem('账户与积分',<UserRound/>,()=>page('account'))}{menuItem('设置',<Settings2/>,()=>page('settings'))}</>:
+   menu==='more'?<>{s.isTab?menuItem('在侧栏中打开',<PanelRight/>,()=>send('sidebar')):menuItem('在编辑器中打开',<PanelTopOpen/>,()=>send('tab'))}{menuItem('临时追问',<Sparkles/>,openSide,'/btw')}{menuItem('搜索此会话',<Search/>,()=>page('find'))}{menuItem('书签',<Bookmark/>,()=>page('bookmarks'))}{menuItem(s.focusMode?'退出精简视图':'精简视图',<Layers/>,()=>send('focus'),'Ctrl+Alt+F',s.focusMode)}{menuItem('文件更改',<FileText/>,()=>page('changes'))}{menuItem('任务与进程',<Terminal/>,()=>page('tasks'))}{menuItem('项目记忆与助手',<BookOpen/>,()=>page('project'))}{menuItem('会话操作',<Ellipsis/>,()=>send('manage',{id:s.session.id}))}{menuItem('导出 Markdown',<ArrowUpRight/>,()=>send('export'))}{menuItem('账户与积分',<UserRound/>,()=>page('account'))}{menuItem('设置',<Settings2/>,()=>page('settings'))}</>:
    menu==='context'?<><div class="menu-title">上下文用量<span class="spacer"/>{percent}%</div><p>约 {s.estimated.toLocaleString()} / {model?.context.toLocaleString()} tokens</p>{menuItem('压缩上下文',<Layers/>,()=>send('compact'))}</>:
    menu==='model'?<ModelMenu s={s} send={send} close={()=>{popup('');focus()}} effort={()=>toggle('effort')}/>:
    menu==='effort'?<><div class="menu-title">思考强度<span class="spacer"/>{model?.name}</div>{levels.map(level=>menuItem(effortLabels[level],<Gauge/>,()=>send('effort',{effort:level}),effortHints[level],s.effort===level))}{levels.length===1&&<p>后台尚未为此模型开启可选的思考强度。</p>}</>:
@@ -292,6 +311,9 @@ function App(){
  {busy&&!draft.trim()&&!s.attachments.length&&<button class="send stop" aria-label="停止生成" onClick={()=>send('stop')}><Square/></button>}{(!busy||draft.trim()||s.attachments.length>0)&&<button class="send" data-permission-mode={permission} aria-label={busy?'加入队列':'发送消息'} disabled={!draft.trim()&&!s.attachments.length} onClick={submit}>{busy?<Clock3/>:<ArrowUp/>}</button>}</div>
  </div></div>}
  </div></footer>
- return <div class="app" onClick={e=>{const el=e.target as Element;if(!el.closest('button,.popup,textarea'))popup('');if(screen==='history'&&!el.closest('header,.history-pane,button'))page()}}>{header}{history}{menu==='more'&&pop}{subpage?secondary:<>{content}{footer}</>}{rewind&&<Rewind s={s} message={rewind} send={send} close={()=>showRewind(undefined)}/>}{feedback}</div>
+ return <div class="app" onClick={e=>{const el=e.target as Element;if(!el.closest('button,.popup,textarea'))popup('');if(screen==='history'&&!el.closest('header,.history-pane,button'))page()}}>{header}{history}{menu==='more'&&pop}{subpage?secondary:<>{content}{footer}
+ {!screen&&!rewind&&!s.pending&&!s.plan&&!side&&<ReplySelection key={s.session.id} session={s.session.id} use={useSelection}/>}
+ {!screen&&!rewind&&side&&<SidePanel key={s.session.id} s={s} text={sideDraft} change={writeSide} send={send} close={()=>{showSide(false);focus()}}/>}
+ </>}{rewind&&<Rewind s={s} message={rewind} send={send} close={()=>showRewind(undefined)}/>}{feedback}</div>
 }
 render(<App/>,document.getElementById('app')!)

@@ -172,3 +172,19 @@ footer .bottom{padding:0 16px 16px}
 .settings .line input.threshold{width:64px;min-width:0;padding:3px 5px;text-align:right;background:var(--vscode-input-background,var(--surface));border:1px solid var(--border);border-radius:4px}
 .focus-fold{margin:3px 0;min-width:0}.focus-fold>summary{list-style:none;cursor:pointer;display:flex;gap:6px;align-items:center;color:var(--muted);padding:5px;font-size:12px;border-radius:4px}
 .focus-fold>summary::-webkit-details-marker{display:none}.focus-fold>summary:hover{background:var(--hover);color:var(--fg)}.focus-fold>summary svg{width:14px;height:14px}.focus-fold[open]>summary svg{transform:rotate(90deg)}
+.reply-selection{position:fixed;z-index:11;display:flex;gap:1px;padding:2px;border:1px solid var(--border);background:var(--popup);border-radius:9px;box-shadow:0 3px 12px #0003;user-select:none}
+.reply-selection button{font-size:12px;font-weight:500;min-height:24px;padding:0 8px;white-space:nowrap}
+.side-panel{position:absolute;z-index:6;bottom:10px;left:10px;right:10px;margin:auto;max-width:760px;max-height:calc(100% - 56px);display:flex;flex-direction:column;background:var(--bg);border:1px solid var(--border);border-radius:10px;box-shadow:0 3px 18px #0004;overflow:hidden}
+.side-grip{height:6px;cursor:ns-resize;touch-action:none;flex:none}
+.side-grip:hover,.side-grip:focus-visible{background:var(--accent)}
+.side-title{display:flex;align-items:center;gap:6px;padding:0 6px 4px 10px;font-size:12px;font-weight:600}
+.side-title>svg{color:var(--accent);width:14px;height:14px}
+.side-thread{overflow:auto;display:flex;user-select:text;flex-direction:column;flex:1;gap:12px;padding:8px}
+.side-exchange{display:flex;flex-direction:column;gap:4px}
+.side-question{border:1px solid var(--border);border-radius:6px;background:var(--vscode-input-background,var(--surface));overflow-wrap:anywhere;white-space:pre-wrap;align-self:flex-start;max-width:100%;padding:4px 6px}
+.side-input{display:flex;margin:8px;border:1px solid var(--border);border-radius:9px;background:var(--vscode-input-background,var(--surface));flex-direction:column;flex:none;box-shadow:0 1px 2px #0002}
+.side-input:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 12%,transparent)}
+.side-input textarea{resize:none;outline:none;padding:6px 8px 0;line-height:1.4;width:100%}
+.side-actions{display:flex;padding:4px;justify-content:flex-end}
+.side-actions button{color:var(--onmain);background:var(--main);border-radius:5px;width:26px;height:26px}
+.side-actions button:hover:not(:disabled){filter:brightness(1.1)}

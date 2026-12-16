@@ -1626,7 +1626,7 @@ impl Workbench {
                 .aria_label("KinoWeft AI Chat")
                 .cursor_pointer()
                 .on_click(cx.listener(move |workbench, _, window, cx| {
-                    drop(workbench.execute_command("kinoweft.chat.focus", Vec::new(), window, cx));
+                    drop(workbench.execute_command(command, Vec::new(), window, cx));
                 }))
                 .child(self.action_hover("KinoWeft AI Chat", command, HoverOptions::instant()));
             actions.push(title_item(actions_bar, command, action, cx));

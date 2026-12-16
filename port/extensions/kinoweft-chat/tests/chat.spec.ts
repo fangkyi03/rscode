@@ -404,3 +404,45 @@ test('unsupported model leads to a picker, then an explicit retry with the repla
  await state(page,{rows,total:2,session:{...base.session,model:'cloud:catalog-2'}});await expect(field).toHaveValue('保留草稿')
  await page.getByRole('button',{name:'使用当前模型重试'}).click();expect((await actions(page,'retry')).at(-1)).toMatchObject({id:'bad',model:'cloud:catalog-2'})
 })
+
+const reply:Partial<PublicState>={phase:'thinking',total:1,rows:[{id:'select',role:'assistant',model:'cloud:catalog-0',mode:'agent',text:'first line',time:0,modelName:'model',turn:'a'}]}
+async function selectReply(page:Page,key=false){
+ await page.locator('.assistant .markdown p').evaluate((el,key)=>{
+  const range=document.createRange();range.selectNodeContents(el);const selection=window.getSelection()!;selection.removeAllRanges();selection.addRange(range)
+  window.dispatchEvent(key?new KeyboardEvent('keyup',{key:'Shift'}):new MouseEvent('mouseup',{clientX:5}))
+ },key)
+ await expect(page.getByRole('group',{name:'所选文字'})).toBeVisible()
+}
+test('mouse quote and keyboard side question preserve the main draft and running task',async({page})=>{
+ await page.setViewportSize({width:290,height:600});await setup(page);await state(page,reply)
+ const input=page.getByLabel('聊天输入框');await input.fill('main draft');await selectReply(page)
+ await page.getByRole('button',{name:'引用',exact:true}).click();await expect(input).toHaveValue('> first line\n\nmain draft')
+ await selectReply(page,true);await page.getByRole('button',{name:'临时追问',exact:true}).click()
+ const side=page.getByLabel('临时追问输入框');await expect(side).toBeFocused();await expect(side).toHaveValue('> first line\n\n')
+ await page.keyboard.insertText('explain');await side.press('Enter');expect(await actions(page,'side')).toEqual([{type:'side',session:'s',text:'> first line\n\nexplain'}])
+ await state(page,{...reply,sideThread:[{id:'a',question:'explain',pending:true,answer:''}]});await page.getByLabel('停止临时追问').click();expect(await actions(page,'stopSide')).toHaveLength(1)
+ await side.press('Escape');await expect(side).toHaveCount(0);await expect(input).toHaveValue('> first line\n\nmain draft');expect(await actions(page,'stop')).toHaveLength(0)
+})
+test('context menu uses the originating selection once and resets across sessions',async({page})=>{
+ await setup(page);await state(page,reply);await selectReply(page)
+ const message=await page.evaluate(()=>{
+  window.dispatchEvent(new MouseEvent('contextmenu'));const context=JSON.parse(document.body.dataset.vscodeContext!);window.getSelection()?.removeAllRanges()
+  return {type:'selection',token:context.kinoweftSelection,session:context.kinoweftSession,action:'askAboutSelection'}
+ })
+ await page.evaluate(data=>window.dispatchEvent(new MessageEvent('message',{data})),message)
+ await expect(page.getByLabel('临时追问输入框')).toHaveValue('> first line\n\n')
+ await state(page,{session:{...base.session,id:'other'}});await expect(page.getByLabel('临时追问输入框')).toHaveCount(0)
+ await page.evaluate(data=>window.dispatchEvent(new MessageEvent('message',{data})),message)
+ await expect(page.getByLabel('临时追问输入框')).toHaveCount(0)
+})
+test('/btw sends only the question and opens temporary history without sending attachments',async({page})=>{
+ await setup(page);await state(page,{...reply,attachments:[{id:'draft',label:'draft.ts',kind:'text'}],automatic:{id:'auto',kind:'selection',label:'other.ts'}})
+ const input=page.getByLabel('聊天输入框');await input.fill('/btw why');await input.press('Enter');await expect(page.getByLabel('临时追问输入框')).toBeVisible()
+ expect(await actions(page,'side')).toEqual([{type:'side',session:'s',text:'why'}]);expect(await actions(page,'send')).toHaveLength(0)
+ await state(page,{...reply,sideThread:[{id:'a',question:'why',answer:'temporary result'}]});await expect(page.getByRole('log')).toContainText('temporary result')
+ await page.getByLabel('清空临时追问').click();expect(await actions(page,'clearSide')).toHaveLength(1)
+})
+test('the location menu offers the other host for the current session',async({page})=>{
+ await setup(page);await page.getByLabel('更多操作').click();await page.getByText('在编辑器中打开').click();expect(await actions(page,'tab')).toEqual([{type:'tab',session:'s'}])
+ await state(page,{isTab:true});await page.getByLabel('更多操作').click();await page.getByText('在侧栏中打开').click();expect(await actions(page,'sidebar')).toEqual([{type:'sidebar',session:'s'}])
+})

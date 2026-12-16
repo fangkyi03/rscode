@@ -4,7 +4,8 @@ import * as vscode from 'vscode'
 import {randomUUID} from 'node:crypto'
 import * as path from 'node:path'
 import * as fs from 'node:fs/promises'
-import {check,type Attachment,type Chip,type Edit} from './types.ts'
+import {failureDetails,problemDetails,relevantProblems} from './fixes.ts'
+import {check,isData,type Attachment,type Chip,type Edit} from './types.ts'
 import {excluded,fileAttachment,relative,safePath,list} from './files.ts'
 import {discoverProject} from './project.ts'
 import {redact,toolConfig} from './processes.ts'
@@ -44,6 +45,25 @@ export class Editor implements vscode.Disposable,vscode.TextDocumentContentProvi
     this.guard();const e=vscode.window.activeTextEditor;check(e,'请先打开工作区中的文本文件')
     if(selection&&!e.selection.isEmpty){const selected=this.automatic(true);check(selected,'无法附加该选区');return selected}
     const rel=this.relative(e.document.uri);check(rel,'该文件位于工作区外或属于敏感文件');return this.attach(rel,signal)
+  }
+  problem(uri:vscode.Uri,range:vscode.Range):Attachment{
+    const file=this.relative(uri);check(file,'请先信任工作区并选择工作区内的文件')
+    const items=relevantProblems(vscode.languages.getDiagnostics(uri),range)
+    check(items.length,'该位置的错误或警告已消失')
+    const dirty=vscode.workspace.textDocuments.some(d=>d.uri.toString()===uri.toString()&&d.isDirty)
+    const body=problemDetails(file,items,dirty,u=>this.relative(u))
+    return {id:randomUUID(),kind:'diagnostics',path:file,label:`${file}#${items[0].range.start.line+1} · 诊断`,body}
+  }
+  failure(value:unknown):Attachment{
+    this.guard();check(isData(value)&&isData(value.message),'无效的测试结果')
+    const from=(item:unknown)=>{
+      if(!isData(item)||!(item.uri instanceof vscode.Uri))return
+      const file=this.relative(item.uri);check(file,'无法引用工作区外或敏感文件的测试结果')
+      return {file,at:item.range instanceof vscode.Range?`${file}:${item.range.start.line+1}`:file}
+    }
+    const failed=from(value.message.location),test=from(value.test)??failed
+    const body=failureDetails(value,failed?.at??test?.at);check(body,'没有可用的测试失败信息')
+    return {id:randomUUID(),kind:'diagnostics',path:test?.file,label:test?`${test.at} · 测试失败`:'测试失败',body}
   }
   data(kind:string,filter?:string){
     this.guard()
@@ -104,7 +124,7 @@ export class Editor implements vscode.Disposable,vscode.TextDocumentContentProvi
   async markdown(title:string,text:string){await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(this.virtual(title+'.md',text)),{preview:true,preserveFocus:true})}
   async openAttachment(a:Attachment){
     this.guard()
-    if(a.path&&a.kind!=='folder'&&a.kind!=='selection')return this.openFile(a.path)
+    if(a.path&&a.kind!=='folder'&&a.kind!=='selection'&&a.kind!=='diagnostics')return this.openFile(a.path)
     if(a.kind==='image'){
       check(a.path,'剪贴板图片已在输入框中显示');return this.openFile(a.path)
     }
