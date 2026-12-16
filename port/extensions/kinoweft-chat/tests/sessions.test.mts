@@ -1,0 +1,35 @@
+import {test, type TestContext} from 'node:test'
+import assert from 'node:assert/strict'
+import {mkdtempSync,rmSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {History,newSession} from '../src/history.ts'
+function fixture(t:TestContext){
+ const path=mkdtempSync(join(tmpdir(),'kino-tree-'))
+ const db=new History(path,'first'),other=new History(path,'second')
+ t.after(()=>{db.close();other.close();rmSync(path,{recursive:true,force:true})})
+ const items=['idle','current','running','input','unread'].map(title=>{const session=newSession();session.title=title;db.save(session);return session})
+ return {db,other,items}
+}
+test('activity bar filter includes current, running, waiting and unread, and combines filters by union',async t=>{
+ const {db,items}=fixture(t);const {filterSessions}=await import('../src/sessions.ts')
+ const rows=db.search().map(m=>({...m,pending:m.title==='input',running:m.title==='input'||m.title==='running',unread:m.title==='unread'}))
+ assert.deepEqual(filterSessions(rows,items[1].id,['active']).map(r=>r.title).sort(),['current','input','running','unread'])
+ assert.deepEqual(filterSessions(rows,'',['working']).map(r=>r.title),['running'])
+ assert.equal(filterSessions(rows,'',['active','complete']).length,5)
+ assert.equal(filterSessions(rows,'',[]).length,5)
+})
+test('unread state survives reopening, is scoped and does not invalidate pending edits',t=>{
+ const {db,other,items:[s]}=fixture(t);db.setUnread(s.id,true);assert.equal(db.search('idle')[0].unread,true);assert.equal(other.search().length,0);db.save(s);assert.equal(db.search('idle')[0].unread,true);db.setUnread(s.id,false);assert.ok(!db.search('idle')[0].unread)
+ db.setUnread(s.id,true);db.remove(s);assert.equal(db.search('idle').length,0)
+})
+test('moving multiple sessions is atomic and renaming or removing groups preserves conversations',t=>{
+ const {db,items:[a,b]}=fixture(t);db.group([a,b],'first');assert.equal(db.search().filter(s=>s.group==='first').length,2)
+ const stale=db.load(b.id);db.save(b);assert.throws(()=>db.group([a,stale],'broken'));assert.equal(db.load(a.id).group,'first');assert.equal(a.group,'first')
+ db.group([a,b],'second');db.group([a,b],'');assert.equal(db.search().length,5);assert.ok(!db.load(b.id).group)
+})
+test('inactive archive excludes unread, active, grouped, pinned, and plans awaiting review',t=>{
+ const {db,items:[idle,current,pinned,grouped,unread]}=fixture(t);db.setUnread(unread.id,true);pinned.pinned=true;db.save(pinned);grouped.group='keep';db.save(grouped);const review=newSession();review.plan={id:'pending',comments:[]};db.save(review)
+ db.archiveInactive(0,[current.id],Date.now()+20*86400000);assert.equal(db.search('',true).length,0)
+ db.archiveInactive(14,[current.id],Date.now()+20*86400000);assert.deepEqual(db.search('',true).map(s=>s.id),[idle.id]);assert.equal(db.load(idle.id).archived,true)
+})

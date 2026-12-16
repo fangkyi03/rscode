@@ -41,7 +41,7 @@ jobs:
         with:
           # Windows runs manually; saving its 1.6 GB Rust cache into the shared 10 GB pool evicts ci.yml's caches.
           save-rust-cache: false
-      - run: cargo build --release -p app --locked
+      - run: cargo build --release -p app -p kinoweft_ai --locked
         working-directory: native
       # Every failing test in one run, not only the first failing binary's.
       - id: test

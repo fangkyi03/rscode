@@ -1,0 +1,532 @@
+import {SessionTree} from './session-tree.ts'
+import * as vscode from 'vscode'
+import {randomBytes,randomUUID} from 'node:crypto'
+import * as path from 'node:path'
+import {Delegation} from './delegation.ts'
+import type {Environment} from './tools.ts'
+import {definitionAttachment,emptyProject,projectRule,type Catalog} from './project.ts'
+import {Gateway,type LoginHandle} from './auth.ts'
+import {DeviceBridge,LoginError,watchLogin} from './credentials.ts'
+import type {AuthState} from './types.ts'
+import {History,branch,compact,exportText,newSession,adjacentPrompt,messagePage,findMessages,scopeKey,summary} from './history.ts'
+import {referenceName,hasReference} from './references.ts'
+import {Network} from './protocol.ts'
+import {Editor,chip,setting} from './editor.ts'
+import {Jobs,bundledCli} from './processes.ts'
+import {Conversation,type Services} from './session.ts'
+import {estimate,sessionUsage} from './turn.ts'
+import {imageAttachment} from './files.ts'
+import {check,err,effortFor,preferredEffort,modelKey,modes,required,isData,type Mode,type Session,type Action,type PublicState,type Model,type Profile,type Summary,type Attachment,type Approval,type PlanReview} from './types.ts'
+const viewType='kinoweft.session'
+declare const KINOWEFT_SERVICE:string
+const mainView='kinoweft.chat'
+const resource=(ctx:vscode.ExtensionContext,...parts:string[])=>vscode.Uri.joinPath(ctx.extensionUri,...parts)
+function html(web:vscode.Webview,ctx:vscode.ExtensionContext){
+  const src=(name:string)=>web.asWebviewUri(resource(ctx,'dist',name)).toString()
+  const nonce=randomBytes(24).toString('base64')
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${web.cspSource} data:; style-src ${web.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}'; font-src ${web.cspSource}; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"><meta name="viewport" content="width=device-width,initial-scale=1"><link href="${src('chat.css')}" rel="stylesheet"><title>KinoWeft AI Chat</title></head><body><div id="app"><div class="boot" role="status">正在打开 AI 聊天…</div></div><script nonce="${nonce}" src="${src('chat.js')}"></script></body></html>`
+}
+type Frame={view?:vscode.WebviewView;focused?:boolean;restoreId?:string;web:vscode.Webview;panel?:vscode.WebviewPanel;run:Conversation;ready:boolean;at?:number;find?:AbortController;pending:Action[];showingHistory:boolean;gone?:boolean}
+class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.WebviewPanelSerializer,Services {
+  ctx:vscode.ExtensionContext;bridge=new Editor();jobs:Jobs;transport:Network;history:History
+  project:Catalog={info:emptyProject(),hooks:[]};delegation=new Delegation();memory=''
+  models:Model[]=[];skills:string[]=[];configured:string[]=[];profile?:Profile;cloudError='';loading=true;login?:AbortController
+  private auth:AuthState={stage:'restoring'};private handleLogin?:LoginHandle;private watching?:vscode.Disposable;private checking=false
+  private cliReady=false;private disposed=false;private sidebar?:Frame;private frames=new Set<Frame>();private active=new Map<string,Conversation>();private waiting:((f:Frame)=>void)[]=[]
+  private tree?:SessionTree;private currentId=''
+  private remembered='';private focusMode=false;private refreshId=0;private generation=0;private init:Promise<void>;private lifetime=new AbortController();private status:vscode.StatusBarItem
+  constructor(ctx:vscode.ExtensionContext){
+    this.ctx=ctx;this.jobs=new Jobs(bundledCli(ctx.extensionPath));this.cliReady=this.jobs.available();this.transport=this.network();this.history=this.store();this.focusMode=ctx.globalState.get('focusMode',false)
+    this.status=vscode.window.createStatusBarItem('kinoweft',vscode.StatusBarAlignment.Right,9);this.status.name='KinoWeft Chat';this.status.command='kinoweft.toggleChat';this.status.text='$(comment-discussion) KinoWeft';this.status.tooltip='打开 AI 聊天';this.status.show()
+    this.tree=new SessionTree({
+      scope:()=>this.profile&&this.auth.stage==='signedIn'?this.history.scope:'',current:()=>this.currentId||this.remembered,
+      list:archived=>this.profile&&this.auth.stage==='signedIn'?this.summaries('',archived,0,10000):[],
+      open:(id,tab)=>this.openSession(id,tab),manage:async(id,action)=>{
+        const gen=this.generation
+        if(!this.sidebar)await this.reveal()
+        check(this.sidebar&&gen===this.generation,'会话不可用');await this.manage(this.sidebar,id,action);this.tree?.refresh()
+      },group:(ids,name)=>{
+        const sessions=ids.map(id=>{const run=this.get(id);check(!run.running&&!run.queue.length,'请等待任务完成后再分组');return run.session})
+        this.history.group(sessions,name);this.broadcast()
+      }
+    })
+    this.init=this.restore()
+  }
+  get root(){return this.bridge.root}get trusted(){return this.bridge.trusted}get maxPoints(){return setting<number>('maxPoints',0)}get maxSteps(){return Math.max(1,Math.min(80,setting('maxSteps',20)))}
+  editor=(kind:string,file?:string)=>this.bridge.data(kind,file)
+  guard=(file?:string)=>this.bridge.guard(file)
+  private network(){
+    const gateway=new Gateway(KINOWEFT_SERVICE,this.ctx.secrets,new DeviceBridge(this.jobs.cli))
+    gateway.onInvalid=e=>{
+      if(this.disposed||gateway!==this.transport.gateway||this.auth.stage!=='signedIn'||this.login)return
+      if(e.code==='account_changed'){void this.changeScope(false);return}
+      this.profile=undefined;this.auth={stage:'expired',error:e.message};this.reset();this.broadcast()
+    }
+    return new Network(gateway)
+  }
+  async syncLogin(){
+    if(this.disposed||this.checking||this.login||this.auth.stage==='restoring'||this.auth.stage==='signingOut')return
+    const gen=this.generation
+    this.checking=true
+    try{
+      const changed=await this.transport.gateway.changed()
+      if(gen===this.generation&&!this.login&&!this.disposed&&(changed||this.auth.stage==='offline'))await this.changeScope(false)
+    }catch(e){if(gen===this.generation&&!this.disposed){this.cloudError=err(e);this.broadcast()}}
+    finally{this.checking=false}
+  }
+  private store(){const scope=scopeKey(this.root||vscode.workspace.workspaceFile?.toString()||'empty',this.profile?this.transport.gateway.origin+'/'+this.profile.user.id:this.transport.gateway.origin+'/guest');return new History(this.ctx.globalStorageUri.fsPath,scope)}
+  private async openSession(id:string,tab:boolean){
+    const run=this.get(id);const gen=this.generation
+    if(run.session.archived){
+      if(await vscode.window.showInformationMessage('恢复并打开此会话？','恢复')!=='恢复')return
+      check(gen===this.generation&&this.active.get(id)===run,'会话已切换');run.session.archived=false;run.save()
+    }
+    const open=[...this.frames].find(f=>f.panel&&f.run===run)
+    if(open?.panel){open.panel.reveal();this.markRead(open);this.post(open,{type:'focus'});return}
+    if(tab)return this.tab(run)
+    await this.reveal();check(gen===this.generation&&this.sidebar,'会话不可用');this.show(this.sidebar,run)
+  }
+  private markRead(f:Frame){
+    if(f.gone||this.disposed||!this.profile)return
+    this.currentId=f.run.session.id
+    if(f.run.session.revision)this.history.setUnread(this.currentId,false)
+    this.tree?.refresh()
+  }
+  private last(){return 'last.'+this.history.scope}
+  private async restore(){
+    const gen=this.generation,gateway=this.transport.gateway
+    this.auth={stage:'restoring'};this.cloudError='';this.broadcast()
+    const current=()=>gen===this.generation&&!this.disposed
+    try{
+      const restored=await gateway.restore()
+      if(!current())return
+      this.watching??=watchLogin(()=>void this.syncLogin())
+      if(restored){
+        const profile=await gateway.profile();if(!current())return
+        this.profile=profile;this.auth={stage:'signedIn'}
+        for(const r of this.active.values())r.dispose()
+        this.active.clear();this.history.close();this.history=this.store();this.memory=this.history.memory()
+        this.remembered=this.ctx.workspaceState.get(this.last(),'')
+        this.history.archiveInactive(setting('archiveInactiveSessions',14),[this.remembered,...[...this.frames].map(f=>f.restoreId??'')])
+        for(const f of this.frames){f.pending=[];f.find?.abort();f.run=this.initial(f.restoreId??(f.panel?undefined:this.remembered));f.at=undefined;f.showingHistory=false}
+      }else this.auth={stage:'signedOut'}
+    }catch(e){
+      if(!current())return
+      const invalid=e instanceof LoginError&&['invalid_refresh','unauthenticated','unauthorized','disabled'].includes(e.code)
+      this.auth={stage:invalid?'expired':'offline',error:e instanceof TypeError?'暂时无法连接后台，请检查网络后重试。':err(e)}
+    }
+    if(!current())return
+    this.remembered=this.ctx.workspaceState.get(this.last(),'');void this.refresh()
+  }
+  private async refresh(){
+    const id=++this.refreshId;this.loading=true;this.broadcast()
+    const [cloud,extra]=await Promise.allSettled([this.transport.gateway.models(!this.profile),this.bridge.discover()])
+    if(id!==this.refreshId||this.disposed)return
+    this.cloudError=cloud.status==='rejected'?err(cloud.reason):''
+    this.models=cloud.status==='fulfilled'?cloud.value:[]
+    if(extra.status==='fulfilled'){this.project=extra.value.project;this.skills=this.project.info.skills.filter(d=>!d.userOnly).map(d=>d.name);this.configured=extra.value.configured}
+    this.loading=false
+    for(const r of this.active.values()){
+      const s=r.session
+      if(!r.running&&(!s.model||(!s.revision&&!r.model)))s.model=this.defaultModel()
+      if(r.model)s.effort=effortFor(r.model, s.revision||s.effort!=='default'?s.effort:this.preferred(s.model))
+    }
+    this.broadcast()
+  }
+  private preferred(key:string){return preferredEffort(this.models.find(m=>modelKey(m)===key),this.ctx.globalState.get('effort.'+this.history.scope+'.'+key),setting('defaultEffort','default'))}
+  private defaultModel(){const saved=this.ctx.globalState.get<string>('model.'+this.history.scope);const next=this.models.find(m=>modelKey(m)===saved)??this.models.find(m=>m.tools)??this.models[0];return next?modelKey(next):''}
+  private create(session?:Session){
+    const s=session??newSession(this.defaultModel(),setting<Mode>('defaultMode','agent'));if(!s.revision&&!s.parent)s.effort=this.preferred(s.model);else if(this.models.length)s.effort=effortFor(this.models.find(m=>modelKey(m)===s.model),s.effort);const r=new Conversation(s,this);this.active.set(s.id,r)
+    if(this.active.size>16)for(const [id,run] of this.active){if(!run.running&&!this.delegation.hasRunning(id)&&!run.queue.length&&!run.attachments.length&&!this.jobs.list(id).some(j=>j.state==='running')&&run!==r&&![...this.frames].some(f=>f.run===run)){this.delegation.remove(id);run.dispose();this.active.delete(id);break}}
+    return r
+  }
+  private get(id:string){return this.active.get(id)??this.create(this.history.load(id))}
+  private initial(id?:string){if(id){try{const r=this.get(id);if(!r.session.archived)return r}catch{}}return this.create()}
+  private reset(){
+    this.delegation.clear();this.project={info:emptyProject(),hooks:[]};this.skills=[];this.configured=[]
+    this.currentId='';this.generation++;this.refreshId++;this.login?.abort();this.login=undefined;this.handleLogin=undefined;this.lifetime.abort();this.lifetime=new AbortController();for(const r of this.active.values())r.dispose();this.active.clear();this.history.close();this.history=this.store();this.memory=this.profile?this.history.memory():'';this.remembered=this.ctx.workspaceState.get(this.last(),'');this.models=[]
+    for(const f of this.frames){f.pending=[];f.find?.abort();f.run=this.initial(f.panel?undefined:this.remembered);f.at=undefined;f.showingHistory=false}
+  }
+  async changeScope(workspace:boolean){
+    if(workspace){this.bridge.dispose();this.bridge=new Editor()}this.transport=this.network();this.profile=undefined;this.auth={stage:'restoring'}
+    this.reset();this.loading=true;this.broadcast();this.init=this.restore();await this.init
+    for(const f of this.frames){if(!f.run.session.revision)f.run=this.initial(f.panel?undefined:this.remembered)}this.broadcast()
+  }
+  private post(f:Frame,m:Action){if(f.gone)return;if(!f.ready)f.pending.push(m);else void f.web.postMessage(m)}
+  private tip(f:Frame,text:string){this.post(f,{type:'notify',text})}
+  private show(f:Frame,r:Conversation){f.find?.abort();f.run=r;f.at=undefined;f.showingHistory=false;this.markRead(f);this.persist(f);this.push(f);this.post(f,{type:'focus'})}
+  private persist(f:Frame){if(!f.panel){this.remembered=f.run.session.id;void this.ctx.workspaceState.update(this.last(),this.remembered)}}
+  private summaries(q='',archived=false,offset=0,limit=51):Summary[]{return this.history.search(q,archived,offset,limit).map(m=>({...m,running:this.active.get(m.id)?.running,pending:!!(this.active.get(m.id)?.pending||this.active.get(m.id)?.session.plan||m.pending)}))}
+  private automatic(r:Conversation){const item=this.bridge.automatic();return item&&item.id!==r.exclude&&!r.attachments.some(a=>a.path===item.path)?item:undefined}
+  private push(f:Frame){
+    if(!f.ready||f.gone||this.disposed)return
+    const r=f.run,s=r.session,auto=this.automatic(r),latest=s.entries.findLast(e=>e.usage)?.usage
+    const state:PublicState={auth:this.auth,localLogin:this.transport.gateway.localLogin,project:this.project.info,memory:this.trusted?this.memory:'',usingMemory:r.usingMemory,rules:r.rules.map(a=>a.label),todos:r.todos,hookEnabled:r.hookEnabled,cliReady:this.cliReady,scope:this.history.scope,workspace:path.basename(this.root),trusted:this.trusted,models:this.models,loading:this.loading,authBusy:!!this.login,profile:this.profile,session:summary(s),effort:s.effort,...messagePage(s.entries,f.at),useCtrlEnterToSend:setting('useCtrlEnterToSend',false),escapeStopsGeneration:setting('escapeStopsGeneration',true),enableNewConversationShortcut:setting('enableNewConversationShortcut',false),total:s.entries.length,activity:r.activity,phase:r.phase,stream:r.stream,streamModel:r.streamModel,changes:r.changes,pending:r.pending?{...r.pending,proposal:undefined}:undefined,plan:r.session.plan,queuePaused:r.queuePaused,queue:r.queue.map(q=>({id:q.id,text:q.prompt.text,mode:q.prompt.mode,model:q.prompt.model,effort:q.prompt.effort,labels:q.prompt.attachments.map(a=>a.label)})),automatic:auto?chip(auto):undefined,attachments:r.attachments.map(chip),usage:sessionUsage(s.entries),estimated:latest?latest.input_tokens+latest.output_tokens:estimate(r.stream),error:r.error,notice:r.notice,recent:!s.entries.length&&this.profile?this.history.search('',false,0,6).map(m=>({...m,running:this.active.get(m.id)?.running,pending:!!(this.active.get(m.id)?.pending||this.active.get(m.id)?.session.plan||m.pending)})):[],jobs:[...this.delegation.list(s.id),...this.jobs.list(s.id)],toolNames:this.configured,skillNames:this.project.info.skills.map(v=>v.name),sideAnswer:r.sideAnswer,isTab:!!f.panel,focusMode:this.focusMode,attachOpenFile:setting('attachOpenFile',true),attachSelection:setting('attachSelection',true),readApproved:r.readApproved,cloudError:this.cloudError}
+    if(f.panel)f.panel.title=s.title||'KinoWeft Chat'
+    this.post(f,{type:'state',state})
+  }
+  review(r:Conversation,request:Approval|PlanReview){
+    if(![...this.frames].some(f=>f.run===r&&!f.gone&&(!f.panel||f.panel.visible)))return
+    const open='kind' in request?request.proposal&&this.bridge.proposed(r):this.bridge.openPlan(r.session.id,request.id,r.session.entries.at(-1)!.message.content)
+    void open?.catch(e=>{if(this.active.get(r.session.id)===r&&(r.pending?.id===request.id||r.session.plan?.id===request.id)){r.notice='编辑器预览未打开，可在聊天中审阅。'+err(e);r.notify()}})
+  }
+  async addPlanComment(){
+    const location=this.bridge.planSelection();check(location,'请先在计划文档中选择要批注的内容')
+    const {session,id,start,end}=location,run=this.active.get(session)
+    check(run&&run.session.plan?.id===id,'此计划已过期，请打开最新的待审计划')
+    const comment=await vscode.window.showInputBox({title:`计划批注 · 第 ${start}${end>start?'-'+end:''} 行`,placeHolder:'希望如何调整这部分计划？',validateInput:text=>text.trim()&&text.length<=2000?undefined:'请填写 1 到 2000 个字符'})
+    if(!comment)return
+    run.planComment(id,start,end,comment)
+    const frame=[...this.frames].find(f=>f.run===run)
+    if(frame?.panel)frame.panel.reveal(undefined,true)
+    else {await this.reveal();if(this.sidebar&&this.sidebar.run!==run)this.show(this.sidebar,run)}
+  }
+  enhance(r:Conversation,env:Environment){
+    env.hooks=r.hookEnabled?this.project.hooks:[]
+    env.children=()=>this.delegation.list(r.session.id)
+    env.stopTask=id=>this.delegation.stop(id,r.session.id)
+    if(!this.delegation.isChild(r.session.id)){
+      const agents=this.project.info.agents.filter(a=>!a.userOnly&&(!a.edits||env.mode!=='plan'))
+      env.agents=agents.map(a=>`${a.name} (${a.description})`)
+      env.delegate=args=>this.delegation.start(r,env,args,this.models,agents,s=>this.create(s))
+    }
+  }
+  broadcast(){this.tree?.refresh();for(const f of this.frames)this.push(f)}
+  updated=(r:Conversation,full=false)=>{
+    if(this.disposed)return
+    if(full){
+      if(r.session.revision&&!r.running&&r.session.entries.at(-1)?.message.role==='assistant'&&![...this.frames].some(f=>f.run===r&&(f.panel?.active||f.view?.visible)&&vscode.window.state.focused))this.history.setUnread(r.session.id,true)
+      this.tree?.refresh()
+    }
+    this.delegation.update(r)
+    if(!r.pending)void this.bridge.reviews.release(r).catch(()=>{})
+    const pending=[...this.active.values()].filter(t=>t.pending||t.session.plan).length,working=[...this.active.values()].filter(t=>t.running).length
+    this.status.text=pending?`$(shield) ${pending} 项确认`:working?`$(loading~spin) KinoWeft · ${working}`:'$(comment-discussion) KinoWeft'
+    for(const f of this.frames){if(f.run===r){if(full&&r.session.revision)this.persist(f);this.push(f)}else if(full){if(f.showingHistory)this.post(f,{type:'refreshHistory'});if(!f.run.session.entries.length)this.push(f)}}
+  }
+  finished=(_r:Conversation,cloud:boolean)=>{const gen=this.generation;if(cloud&&this.profile)void this.transport.gateway.profile().then(p=>{if(gen===this.generation&&!this.disposed){this.profile=p;this.broadcast()}}).catch(()=>{})}
+  private attachFrame(web:vscode.Webview,panel?:vscode.WebviewPanel,id?:string,run?:Conversation){
+    if(this.disposed)return
+    const f:Frame={web,restoreId:id,run:run??this.initial(id??(panel?undefined:this.remembered)),panel,ready:false,pending:[],showingHistory:false};this.frames.add(f)
+    if(!panel){this.sidebar=f;for(const resume of this.waiting.splice(0))resume(f)}
+    web.options={enableScripts:true,enableCommandUris:false,localResourceRoots:[resource(this.ctx,'dist')]}
+    const listener=web.onDidReceiveMessage((m:unknown)=>{if(!isData(m)||typeof m.type!=='string')return;void this.handle(f,m as Action).catch(e=>this.tip(f,err(e)))})
+    web.html=html(web,this.ctx)
+    // Render immediately. Session restoration and the model catalog can involve
+    // separate network calls, neither of which should leave an empty Webview.
+    const initial=f.run,gen=this.generation
+    void this.init.then(()=>{
+      if(f.gone||this.disposed||gen!==this.generation||run||f.run!==initial||initial.running||initial.session.revision)return
+      const restored=id??(panel?undefined:this.remembered)
+      if(restored&&restored!==initial.session.id)f.run=this.initial(restored)
+      this.push(f)
+    })
+    const remove=()=>{f.gone=true;listener.dispose();f.find?.abort();this.frames.delete(f);if(this.sidebar===f)this.sidebar=undefined}
+    panel?.onDidChangeViewState(()=>{if(panel.active)this.markRead(f)})
+    panel?.onDidDispose(remove);return remove
+  }
+  async resolveWebviewView(view:vscode.WebviewView){const cleanup=await this.attachFrame(view.webview);if(cleanup)view.onDidDispose(cleanup);if(this.sidebar)this.sidebar.view=view;view.onDidChangeVisibility(()=>{if(view.visible&&this.sidebar){this.markRead(this.sidebar);this.push(this.sidebar);void this.syncLogin()}})}
+  async deserializeWebviewPanel(panel:vscode.WebviewPanel,state?:{id?:string}){await this.attachFrame(panel.webview,panel,state?.id)}
+  async tab(run?:Conversation){const panel=vscode.window.createWebviewPanel(viewType,run?.session.title||'KinoWeft Chat',vscode.ViewColumn.Beside,{retainContextWhenHidden:true,enableScripts:true});panel.iconPath=resource(this.ctx,'media','icon.png');await this.attachFrame(panel.webview,panel,undefined,run)}
+  private async focusEditor(){
+    const editor=vscode.window.visibleTextEditors.find(e=>e.document.uri.scheme==='file')
+    if(editor)await vscode.window.showTextDocument(editor.document,{viewColumn:editor.viewColumn,preserveFocus:false})
+    else await vscode.commands.executeCommand('workbench.action.focusActiveEditorGroup')
+  }
+  async shortcut(action:string){
+    const active=[...this.frames].find(f=>f.panel?.active)
+    const current=active??this.sidebar
+    if(action==='toggleFocus'){
+      if(active||current?.focused)return this.focusEditor()
+      return this.reveal()
+    }
+    if(!current){await this.reveal()}
+    const f=active??this.sidebar;if(!f)return
+    if(action==='new')return this.show(f,this.create())
+    if(action==='plan'){const plan=f.run.session.plan;if(plan)this.review(f.run,plan);else this.tip(f,'当前没有待审阅的计划');return}
+    if(action==='changes')return this.post(f,{type:'screen',name:'changes'})
+    this.post(f,{type:'shortcut',action})
+  }
+  async reveal(action?:string,uri?:vscode.Uri){
+    const source=vscode.window.activeTextEditor,signal=this.lifetime.signal
+    const other=uri&&uri.fsPath!==source?.document.uri.fsPath?this.bridge.relative(uri):undefined
+    if(uri&&!other&&uri.fsPath!==source?.document.uri.fsPath)throw new Error('无法添加此文件')
+    // Capture the active editor before focus moves to the webview.
+    const selected=['add','explain','review'].includes(action??'')?await (other?this.bridge.attach(other,signal):this.bridge.current(true,signal)):undefined
+    signal.throwIfAborted()
+    await vscode.commands.executeCommand(mainView+'.focus');const f=this.sidebar??await new Promise<Frame>((resolve,reject)=>{const timer=setTimeout(()=>{this.waiting=this.waiting.filter(v=>v!==done);reject(new Error('未能打开 AI 聊天视图'))},10000);const done=(f:Frame)=>{clearTimeout(timer);resolve(f)};this.waiting.push(done)})
+    if(action==='new')this.show(f,this.create());else if(action==='history'||action==='settings')this.post(f,{type:'screen',name:action});else if(action==='login'||action==='logout'||action==='account')this.post(f,{type:'screen',name:action})
+    else if(selected){
+      signal.throwIfAborted();const r=f.run;check(!r.session.plan&&!r.pending,'请先完成当前审批')
+      const reference=referenceName(selected.label),a={...selected,reference}
+      const existing=r.attachments.find(item=>item.reference===reference)
+      if(!existing)r.attach(a)
+      else check(existing.id===a.id||existing.body===a.body,'同名引用已有不同快照，请先移除原引用')
+      this.post(f,{type:'focus'});this.post(f,{type:'reference',session:r.session.id,id:existing?.id??a.id,reference})
+      if(action!=='add')this.post(f,{type:'snippet',session:r.session.id,text:action==='explain'?'请解释这段代码。':'请审查这段代码，按严重程度列出问题及修复建议。'})
+    }else this.post(f,{type:'focus'})
+  }
+  dispose(){this.disposed=true;this.tree?.dispose();this.watching?.dispose();this.delegation.clear();this.currentId='';this.generation++;this.refreshId++;this.lifetime.abort();this.login?.abort();this.status.dispose();this.bridge.dispose();for(const r of this.active.values())r.dispose();this.history.close();this.frames.clear()}
+  private canSwitch(){
+    check(!this.login&&!['restoring','signingOut'].includes(this.auth.stage),'请等待当前登录操作完成')
+    check(![...this.active.values()].some(r=>r.running||r.queue.length||this.delegation.hasRunning(r.session.id)||this.jobs.list(r.session.id).some(j=>j.state==='running')),'请先停止运行中的任务并清空队列')
+  }
+  private async signIn(f:Frame){
+    this.canSwitch()
+    const ctrl=new AbortController(),gen=this.generation,attempt=randomUUID(),gateway=this.transport.gateway
+    this.login=ctrl;this.auth={stage:'opening',attempt};this.cloudError='';this.broadcast()
+    try{
+      const profile=await gateway.login(url=>vscode.env.openExternal(vscode.Uri.parse(url)),ctrl.signal,handle=>{
+        if(gen!==this.generation||this.disposed||ctrl.signal.aborted)return
+        this.handleLogin=handle
+        this.auth=handle?{stage:'waiting',attempt,canCopy:handle.manualUrl.startsWith('https://'),opened:handle.opened}:{stage:'exchanging',attempt}
+        this.broadcast()
+      })
+      if(gen!==this.generation||this.disposed)return
+      this.profile=profile;this.auth={stage:'signedIn'};this.reset();this.watching??=watchLogin(()=>void this.syncLogin());void this.refresh();this.tip(f,'登录成功')
+    }catch(e){
+      if(gen!==this.generation||this.disposed)return
+      if(e instanceof LoginError&&e.code==='account_changed'){await this.changeScope(false);return}
+      const message=ctrl.signal.aborted?'已取消登录':e instanceof TypeError?'暂时无法连接后台，请检查网络后重试。':err(e)
+      this.auth=this.profile?{stage:'signedIn'}:{stage:'signedOut',error:ctrl.signal.aborted?undefined:message}
+      if(this.profile)this.tip(f,message)
+    }finally{if(this.login===ctrl){this.handleLogin=undefined;this.login=undefined;this.broadcast()}}
+  }
+  private async signOut(f:Frame){
+    this.canSwitch();check(this.profile,'请先登录')
+    const gen=this.generation;this.auth={stage:'signingOut'};this.broadcast()
+    let error=''
+    try{await this.transport.gateway.logout()}catch(e){error=err(e)}
+    if(gen!==this.generation||this.disposed)return
+    await this.changeScope(false)
+    if(error)this.tip(f,error)
+  }
+  private async manage(f:Frame,id:string,action?:string){
+    const r=this.get(id),s=r.session;check(s.revision,'发送首条消息后即可管理会话')
+    const actions=['重命名',s.pinned?'取消置顶':'置顶','设置分组','创建分支',s.archived?'恢复会话':'归档会话','删除会话']
+    const item=action??await vscode.window.showQuickPick(actions,{title:s.title,placeHolder:'会话操作'});if(!item)return
+    check(this.active.get(s.id)===r,'会话已关闭')
+    if(item==='创建分支'){this.fork(f,s);return}
+    check(!r.running&&!r.queue.length,'请先等待任务完成或清空队列')
+    if(item==='重命名'||item==='设置分组'){
+      const name=await vscode.window.showInputBox({title:item,value:item==='重命名'?s.title:s.group,placeHolder:item==='重命名'?'会话标题':'分组名称，留空可移除'});if(name===undefined)return
+      if(item==='重命名')s.title=required(name.trim(),120);else s.group=name.trim().slice(0,60)
+    }else if(item==='删除会话'){
+      check(![...this.frames].some(frame=>frame.run===r),'先关闭或切换这段会话，再从列表中删除。')
+      if(await vscode.window.showWarningMessage('删除这段会话及其文件检查点？已写入的项目文件会保留。',{modal:true},'删除')!=='删除')return
+      check(!r.running&&this.active.get(s.id)===r,'会话状态已变化');this.history.remove(s);this.delegation.remove(s.id);r.dispose();this.active.delete(s.id)
+    }else if(item==='置顶'||item==='取消置顶')s.pinned=!s.pinned
+    else s.archived=!s.archived
+    if(item!=='删除会话')r.save()
+    if(item==='删除会话'||s.archived)for(const frame of this.frames)if(frame.run===r)this.show(frame,this.create())
+    this.post(f,{type:'refreshHistory'})
+  }
+  private fork(f:Frame,s:Session,end=s.entries.length){const next=this.create(branch(s,end));next.save();this.show(f,next);return next}
+  private async attach(f:Frame,m:Action){
+    const r=f.run;const signal=this.lifetime.signal
+    const add=(a:Attachment)=>{
+      signal.throwIfAborted();check(f.run===r,'会话已切换')
+      if(m.kind==='mention'){
+        const reference=referenceName(required(m.path,4096))
+        const existing=r.attachments.find(item=>item.reference===reference)
+        if(!existing)r.attach({...a,reference})
+        this.post(f,{type:'attached',session:r.session.id,id:existing?.id??a.id,reference})
+      }else r.attach(a)
+    }
+    if(m.kind==='current')add(await this.bridge.current(true,signal))
+    else if(m.kind==='skill'||m.kind==='agent'||m.kind==='command'){
+      this.guard();const def=this.project.info[m.kind==='skill'?'skills':m.kind==='agent'?'agents':'commands'].find(d=>d.name===m.path);check(def,'未找到项目配置')
+      add(await definitionAttachment(this.root,def,m.kind))
+    }
+    else if(m.kind==='tabs'||m.kind==='terminal'||m.kind==='diagnostics'||m.kind==='mention'&&String(m.path).startsWith('terminal:')){
+      const kind=m.kind==='mention'?'terminal':m.kind
+      const label={tabs:'当前标签页',terminal:'终端输出',diagnostics:'问题与诊断'}[kind]
+      const body=this.editor({tabs:'open_tabs',terminal:'terminal_output',diagnostics:'diagnostics'}[kind],m.kind==='mention'?String(m.path).slice(9):undefined)
+      if(kind==='terminal'&&await vscode.window.showWarningMessage('终端中可能含有敏感信息。确认将这段输出附加到问题？',{modal:true,detail:body},'添加')!=='添加')throw new Error('未添加终端内容')
+      add({kind,label:m.kind==='mention'?String(m.path):label,id:randomUUID(),body})
+    }else if(m.kind==='mention')add(await this.bridge.attach(required(m.path,4096),signal))
+    else{
+      this.guard();const folder=m.kind==='folder'
+      const files=await vscode.window.showOpenDialog({title:folder?'添加文件夹目录':'添加上下文',defaultUri:vscode.Uri.file(this.root),canSelectMany:true,canSelectFolders:folder,canSelectFiles:!folder,openLabel:'添加到聊天'})
+      for(const uri of files??[]){const name=this.bridge.relative(uri);check(name,'请选择工作区内的非敏感文件');add(await this.bridge.attach(name,signal))}
+    }
+  }
+  private async send(f:Frame,m:Action){
+    const r=f.run,s=r.session;check(this.profile,'请先登录后台再发送消息');check(!f.showingHistory,'请先选择或返回一段会话');check(!this.login,'请等待登录完成')
+    let text=typeof m.text==='string'?m.text.trim():''
+    const match=text.match(/^\/(plan|agent|btw)(?:\s+|$)/),side=match?.[1]==='btw'
+    const mode=side||!this.trusted||!r.model?.tools?'ask':match?(match[1] as Mode):s.mode==='ask'?'agent':s.mode;if(match)text=text.slice(match[0].length)
+    const auto=this.automatic(r);check(!m.auto||auto?.id===m.auto,'选区已变化，请确认后重新发送')
+    const attachments=[...r.attachments.filter(a=>!a.reference||hasReference(text,a.reference)),...r.rules]
+    if(r.usingMemory&&this.memory)attachments.push({id:randomUUID(),kind:'memory',label:'项目记忆',body:this.memory})
+    const custom=text.match(/^\/([\w-]+)(?:\s+([\s\S]*))?$/)
+    if(custom&&!match){
+      const def=this.project.info.commands.find(v=>v.name===custom[1])
+      const skill=this.project.info.skills.find(v=>v.name===custom[1])
+      if(def||skill){this.guard();attachments.push(await definitionAttachment(this.root,(def||skill)!,def?'command':'skill',custom[2]||''));check(f.run===r&&this.active.get(s.id)===r,'会话已经切换')}
+    }
+    if(auto&&m.auto===auto.id)attachments.push(auto)
+    if(attachments.some(a=>a.kind!=='image'))this.guard()
+    r.submit({text,attachments,mode,model:s.model,effort:s.effort,side});r.attachments=[];r.exclude='';this.post(f,{type:'accepted',session:s.id});this.push(f)
+  }
+  private async handle(f:Frame,m:Action){
+    if(f.gone||this.disposed)return
+    if(m.type==='ready'){f.ready=true;this.push(f);for(const item of f.pending.splice(0))this.post(f,item);return}
+    if(m.type==='focused'){f.focused=!!m.value;if(f.focused)this.markRead(f);return}
+    const r=f.run,s=r.session,id=typeof m.id==='string'?m.id:'',item=()=>{const e=s.entries.find(e=>e.id===id);check(e,'消息不存在');return e}
+    check(f.ready&&m.session===s.id,'会话已切换，请重试')
+    if(!this.profile||this.auth.stage!=='signedIn')check(['screen','login','restoreLogin','copyLogin','reopenLogin','completeLogin','cancelLogin'].includes(m.type),'请先完成登录')
+    switch(m.type){
+      case 'screen':f.showingHistory=m.name==='history';break
+      case 'new':this.show(f,this.create(newSession(s.model,setting<Mode>('defaultMode','agent'))));break
+      case 'tab':await this.tab(r);break
+      case 'history':{const offset=typeof m.offset==='number'&&Number.isSafeInteger(m.offset)&&m.offset>0?Math.min(m.offset,1000000):0;const rows=this.summaries(String(m.query||''),m.archived===true,offset);this.post(f,{type:'history',session:s.id,items:rows.slice(0,50),offset,more:rows.length>50,request:m.request});break}
+      case 'load':{const next=this.get(id);if(next.session.archived){if(await vscode.window.showInformationMessage('恢复并打开此会话？','恢复')!=='恢复')return;check(this.active.get(id)===next&&!f.gone,'会话已切换');next.session.archived=false;next.save()}this.show(f,next);break}
+      case 'manage':await this.manage(f,id);break
+      case 'refresh':await this.refresh();break
+      case 'openWorkspace':await vscode.commands.executeCommand(this.root?'workbench.trust.manage':'workbench.action.files.openFolder');break
+      case 'mode':{check(typeof m.mode==='string'&&Object.hasOwn(modes,m.mode),'未知模式');s.mode=m.mode as Mode;if(!r.running&&s.revision)r.save();else r.notify();break}
+      case 'effort':{
+        check(r.model&&effortFor(r.model,m.effort)===m.effort,'该模型不支持所选思考强度')
+        s.effort=effortFor(r.model,m.effort)
+        if(s.effort!=='max')void this.ctx.globalState.update('effort.'+this.history.scope+'.'+s.model,s.effort)
+        if(s.revision&&!r.running)r.save();else r.notify();break
+      }
+      case 'model':{const model=this.models.find(v=>modelKey(v)===m.model);check(model,'模型不可用');s.model=modelKey(model);s.effort=this.preferred(s.model);void this.ctx.globalState.update('model.'+this.history.scope,s.model);if(s.revision&&!r.running)r.save();else r.notify();break}
+      case 'files':{f.find?.abort();const ctrl=new AbortController();f.find=ctrl;const items=await this.bridge.matches(String(m.query??''),ctrl.signal);if(!ctrl.signal.aborted&&f.run===r)this.post(f,{type:'files',session:s.id,request:m.request,items});break}
+      case 'attach':{
+        try{await this.attach(f,m)}catch(e){
+          if(m.kind==='mention'&&typeof m.path==='string')this.post(f,{type:'attachFailed',session:s.id,reference:referenceName(m.path)})
+          throw e
+        }break
+      }
+      case 'openAttachment':{const a=r.attachments.find(item=>item.id===id)??this.automatic(r);check(a?.id===id,'该附件已失效');await this.bridge.openAttachment(a);break}
+      case 'image':r.attach(imageAttachment(required(m.label,300),required(m.body,8_000_000)));break
+      case 'remove':{
+        const a=r.attachments.find(a=>a.id===id),auto=this.bridge.automatic()
+        if(auto&&(auto.id===id||a?.path===auto.path))r.exclude=auto.id
+        r.attachments=r.attachments.filter(a=>a.id!==id);r.notify();break
+      }
+      case 'send':await this.send(f,m);break
+      case 'stop':r.stop();break
+      case 'dequeue':r.removeQueued(id);break
+      case 'pauseQueue':r.pauseQueue();break
+      case 'editQueued':check(typeof m.text==='string','无效消息');r.editQueued(id,m.text);break
+      case 'moveQueued':check(m.direction===1||m.direction===-1,'队列位置无效');r.moveQueued(id,m.direction);break
+      case 'resume':r.resume();break
+      case 'dismiss':r.error='';r.notice='';r.notify();break
+      case 'revoke':r.readApproved=false;r.notify();break
+      case 'selectHunks':case 'resetEdit':{
+        check(r.pending?.id===id&&(r.pending.revision??0)===m.revision,'差异已过期，请核对最新内容')
+        if(m.type==='resetEdit')r.resetEdit(id)
+        else{check(Array.isArray(m.selected)&&m.selected.every(Number.isSafeInteger),'无效的更改范围');r.selectEdit(id,m.selected)}
+        await this.bridge.reviews.sync(r);break
+      }
+      case 'decide':if(m.approved&&r.pending?.kind==='edit')this.bridge.reviews.validate(r);r.choose(id,{revision:typeof m.revision==='number'?m.revision:undefined,approved:m.approved===true,acceptEdits:m.acceptEdits===true,remember:m.remember===true,note:typeof m.note==='string'?m.note.slice(0,4096):undefined,selected:Array.isArray(m.selected)?m.selected.filter(x=>Number.isSafeInteger(x)):undefined});break
+      case 'rewind':{
+        const action=m.action;check(action==='fork'||action==='code'||action==='both'||action==='session','未知回退操作')
+        check(!this.delegation.hasRunning(s.id),'请先等待子任务完成')
+        const user=item(),next=await r.rewind(id,action)
+        if(!next||this.active.get(s.id)!==r)return
+        const run=this.create(next)
+        for(const frame of this.frames)if(frame.run===r&&(frame===f||s.archived)){
+          this.show(frame,run);this.post(frame,{type:'draft',session:next.id,text:user.prompt??user.message.content})
+          if(user.labels?.length)this.tip(frame,'已恢复提问，请重新选择要附加的上下文')
+        }
+        this.broadcast();break
+      }
+      case 'undo':await r.undo(id||undefined,typeof m.turn==='string'?m.turn:undefined);break
+      case 'stopJob':if(!this.delegation.stop(id,s.id))this.jobs.stop(id,s.id);break
+      case 'detachJob':check(this.delegation.detach(id,s.id)||this.jobs.detach(id,s.id),'任务已结束或已在后台运行');break
+      case 'rule':{
+        this.guard();const file=required(m.path);const idx=r.rules.findIndex(a=>a.path===file)
+        if(idx>=0)r.rules.splice(idx,1)
+        else{
+          const rule=await projectRule(this.root,file,this.project.info)
+          check(r.rules.reduce((n,a)=>n+a.body.length,0)+rule.body.length<=100000,'所选规则过长')
+          if(await vscode.window.showInformationMessage('在本会话的后续消息中附带此规则？',{modal:true,detail:rule.label+'\n'+rule.body.slice(0,3000)},'启用')!=='启用')return
+          this.guard();check(this.active.get(s.id)===r,'会话已经切换');if(!r.rules.some(x=>x.path===file))r.rules.push(rule)
+        }
+        r.notify();break
+      }
+      case 'memorySave':{
+        this.guard();check(this.profile,'请先登录');check(typeof m.value==='string','记忆格式无效')
+        this.history.remember(m.value);this.memory=this.history.memory();this.broadcast();this.tip(f,this.memory?'项目记忆已保存到本机':'已清空项目记忆');break
+      }
+      case 'memoryUse':this.guard();check(this.profile&&this.memory,'请先保存项目记忆');r.usingMemory=!r.usingMemory;r.notify();break
+      case 'hooks':this.guard();check(!r.running,'请等待当前任务完成再切换 Hook');r.hookEnabled=!r.hookEnabled;r.notify();break
+      case 'projectFile':{
+        const p=required(m.path);const info=this.project.info;check(info.rules.includes(p)||[...info.agents,...info.commands,...info.skills].some(d=>d.path===p),'未找到项目定义');await this.bridge.openFile(p);break
+      }
+      case 'editorFocus':await this.focusEditor();break
+      case 'newTab':await this.tab();break
+      case 'closeView':if(f.panel)f.panel.dispose();else await vscode.commands.executeCommand('workbench.action.closeAuxiliaryBar');break
+      case 'findMessages':{
+        const offset=typeof m.offset==='number'&&Number.isSafeInteger(m.offset)&&m.offset>0?m.offset:0
+        this.post(f,{type:'matches',session:s.id,request:m.request,offset,...findMessages(s.entries,String(m.query||''),m.bookmarks===true,offset)});break
+      }
+      case 'earlier':case 'later':case 'latest':case 'jump':case 'prompt':{
+        const target=m.type==='prompt'?adjacentPrompt(s.entries,id,m.direction===-1?-1:1):m.type==='jump'?item():undefined
+        if(!target&&m.type==='prompt'){this.tip(f,m.direction===-1?'已到第一条提问':'已到最后一条提问');break}
+        const start=Math.max(0,Math.min(s.entries.length-60,(f.at??s.entries.length)-24))
+        const at=target?s.entries.indexOf(target):m.type==='earlier'?Math.max(0,start-56)+24:m.type==='later'?start+80:s.entries.length
+        f.at=at>=s.entries.length-36?undefined:at;this.push(f)
+        this.post(f,{type:'locate',session:s.id,id:target?.id??(m.type==='latest'?'':s.entries[m.type==='earlier'?start:start+59]?.id)});break
+      }
+      case 'bookmark':{const e=item();e.bookmark=!e.bookmark;r.save();break}
+      case 'copy':{const e=id?item():s.entries.findLast(e=>e.message.role==='assistant'&&e.message.content);check(e,'没有可复制的回复');await vscode.env.clipboard.writeText(e.prompt??e.message.content);this.tip(f,'已复制');break}
+      case 'code':{const text=required(m.text,500000);if(m.op==='copy'){await vscode.env.clipboard.writeText(text);this.tip(f,'代码已复制')}else if(m.op==='new')await vscode.window.showTextDocument(await vscode.workspace.openTextDocument({content:text}));else if(m.op==='insert'){const editor=vscode.window.activeTextEditor;check(editor&&this.bridge.relative(editor.document.uri),'请先打开工作区中的文本文件');check(await editor.edit(b=>b.replace(editor.selection,text)),'无法插入代码')}break}
+      case 'link':{const u=new URL(required(m.url,4096));check(u.protocol==='https:'&&!u.username&&!u.password,'仅支持 HTTPS 链接');if(await vscode.window.showInformationMessage(`在浏览器中打开 ${u.host}？`,{modal:true,detail:u.href},'打开')==='打开')await vscode.env.openExternal(vscode.Uri.parse(u.href));break}
+      case 'fork':{let end=id?s.entries.indexOf(item())+1:s.entries.length;while(end<s.entries.length&&s.entries[end].message.role==='tool')end++;this.fork(f,s,end);break}
+      case 'compact':{check(!r.running,'请等待当前任务完成');const next=this.create(compact(s));next.save();this.show(f,next);break}
+      case 'edit':case 'retry':{
+        const index=s.entries.indexOf(item()),pos=s.entries.slice(0,index+1).findLastIndex(e=>e.message.role==='user');check(pos>=0,'找不到原提问')
+        const user=s.entries[pos];const next=this.fork(f,s,pos)
+        if(m.type==='edit'){this.post(f,{type:'draft',text:user.prompt??user.message.content});if(user.labels?.length)this.tip(f,'已建立分支，请重新确认需要的附件')}
+        else next.submit({text:user.prompt??user.message.content,attachments:[],mode:s.mode,model:s.model,effort:s.effort,retry:user});break
+      }
+      case 'export':{const u=await vscode.window.showSaveDialog({title:'导出会话',filters:{Markdown:['md']},defaultUri:vscode.Uri.file(path.join(this.root||this.ctx.globalStorageUri.fsPath,'KinoWeft.md'))});if(u)await vscode.workspace.fs.writeFile(u,Buffer.from(exportText(s)));break}
+      case 'focus':this.focusMode=!this.focusMode;void this.ctx.globalState.update('focusMode',this.focusMode);this.broadcast();break
+      case 'diff':case 'openFile':{const edit=this.history.edits(s.id).find(x=>x.id===id);check(edit,'找不到该更改');if(m.type==='diff')await this.bridge.preview(edit);else await this.bridge.openFile(edit.path);break}
+      case 'preview':{const proposal=r.pending;check(proposal?.proposal&&proposal.id===id,'尚无更改预览或已过期');await this.bridge.proposed(r);break}
+      case 'planDocument':{
+        const plan=item();check(plan.mode==='plan'&&plan.message.role==='assistant'&&!plan.partial&&!plan.message.tool_calls?.length,'没有可用计划')
+        await this.bridge.openPlan(s.id,id,plan.message.content,Number.isSafeInteger(m.line)?Number(m.line):0,Number.isSafeInteger(m.end)?Number(m.end):0);break
+      }
+      case 'planReview':{
+        const action=m.action;check(action==='execute'||action==='feedback'||action==='discuss','未知计划操作');check(this.profile,'请先登录')
+        check(typeof m.note==='string'&&m.note.length<=12000,'计划反馈过长');r.reviewPlan(id,action,m.note);break
+      }
+      case 'removeComment':r.removeComment(id,required(m.comment));break
+      case 'toolsConfig':await this.bridge.config();break
+      case 'login':await this.signIn(f);break
+      case 'restoreLogin':this.canSwitch();await this.changeScope(false);break
+      case 'cancelLogin':case 'copyLogin':case 'reopenLogin':case 'completeLogin':{
+        const handle=this.handleLogin
+        check(handle&&this.login&&!this.login.signal.aborted&&this.auth.stage==='waiting'&&m.attempt===this.auth.attempt,'授权请求已过期，请重新登录')
+        if(m.type==='cancelLogin')this.login.abort()
+        else if(m.type==='copyLogin'){check(this.auth.canCopy,'请在浏览器中完成授权');await vscode.env.clipboard.writeText(handle.manualUrl);this.tip(f,'登录链接已复制')}
+        else if(m.type==='reopenLogin'){
+          const opened=await Promise.resolve(vscode.env.openExternal(vscode.Uri.parse(handle.automaticUrl))).catch(()=>false)
+          if(handle===this.handleLogin){this.auth={...this.auth,opened};this.broadcast()}
+        }else handle.complete(required(m.code,128))
+        break
+      }
+      case 'logout':await this.signOut(f);break
+      case 'checkin':{const profile=this.profile;check(profile,'请先登录');const result=await this.transport.gateway.checkin();if(profile===this.profile){profile.wallet=result.wallet;this.broadcast();this.tip(f,`已签到，获得 ${result.awarded} 积分`)}break}
+      case 'usage':{const items=await this.transport.gateway.usage();await this.bridge.markdown('用量明细',items.map(t=>`- ${new Date(t.created_at*1000).toLocaleString()} · ${t.model} · 输入 ${t.input_tokens} / 输出 ${t.output_tokens} · ${t.points} 分 · ${t.status}`).join('\n')||'暂无用量');break}
+      case 'dashboard':{const target=m.page==='pricing'?'/pricing':'/dashboard';await vscode.env.openExternal(vscode.Uri.parse(this.transport.gateway.origin+target));break}
+      case 'setting':{check(m.key==='attachSelection'||m.key==='attachOpenFile'||m.key==='useCtrlEnterToSend'||m.key==='escapeStopsGeneration'||m.key==='enableNewConversationShortcut','无效设置');await vscode.workspace.getConfiguration('kinoweft').update(m.key,m.value===true,vscode.ConfigurationTarget.Global);this.broadcast();break}
+    }
+  }
+}
+export function activate(ctx:vscode.ExtensionContext){
+  const host=new Host(ctx);ctx.subscriptions.push(host,vscode.window.registerWebviewViewProvider(mainView,host,{webviewOptions:{retainContextWhenHidden:true}}),vscode.window.registerWebviewPanelSerializer(viewType,host))
+  for(const [name,action] of Object.entries({toggleChat:'',addContext:'add',newChat:'new',explain:'explain',review:'review',history:'history',settings:'settings',signIn:'login',signOut:'logout',account:'account',openTab:'tab'}))ctx.subscriptions.push(vscode.commands.registerCommand('kinoweft.'+name,(uri?:vscode.Uri)=>(action==='tab'?host.tab():host.reveal(action,uri)).catch(e=>vscode.window.showErrorMessage(err(e)))))
+  for(const name of ['toggleFocus','previousPrompt','nextPrompt','lastMessage','focusView','changes','plan','new'])ctx.subscriptions.push(vscode.commands.registerCommand('kinoweft.'+name,()=>host.shortcut(name).catch(e=>vscode.window.showErrorMessage(err(e)))))
+  ctx.subscriptions.push(vscode.commands.registerCommand('kinoweft.addPlanComment',()=>host.addPlanComment().catch(e=>vscode.window.showErrorMessage(err(e)))))
+  for(const name of ['acceptChange','rejectChange'])ctx.subscriptions.push(vscode.commands.registerCommand('kinoweft.'+name,(uri?:vscode.Uri,line?:number,revision?:number)=>host.bridge.reviews.atCursor(name==='acceptChange',uri,line,revision).catch(e=>vscode.window.showErrorMessage(err(e)))))
+  let timer:NodeJS.Timeout|undefined
+  const changed=()=>{clearTimeout(timer);timer=setTimeout(()=>host.broadcast(),100)}
+  ctx.subscriptions.push(vscode.window.onDidChangeWindowState(e=>{if(e.focused)void host.syncLogin()}),vscode.window.onDidChangeActiveTextEditor(changed),vscode.window.onDidChangeTextEditorSelection(changed),vscode.workspace.onDidGrantWorkspaceTrust(()=>void host.changeScope(true)),vscode.workspace.onDidChangeWorkspaceFolders(()=>void host.changeScope(true)),vscode.workspace.onDidChangeConfiguration(e=>{if(e.affectsConfiguration('kinoweft'))changed()}),{dispose:()=>clearTimeout(timer)})
+}

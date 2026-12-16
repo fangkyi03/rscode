@@ -275,7 +275,7 @@ fn main() -> anyhow::Result<()> {
     perf::mark("code/willLoadExtensions");
     let builtins = scan_system_extensions(&app_root)?;
     perf::mark("code/didScanExtensions");
-    // Artur: user extensions live in ~/.rscode/extensions, the default user data dir's extensions folder.
+    // Artur: user extensions live in ~/.kinoweft/extensions, the default user data dir's extensions folder.
     let extensions_folder = flag_value("--extensions-dir").map_or_else(|| user_data.join("extensions"), PathBuf::from);
     configure_unc_access(&user_data, &extensions_folder);
     // code/electron-main/main.ts `initServices` makes the extensions folder; the extensions watcher watches it.
@@ -998,32 +998,13 @@ pub(crate) fn home_dir() -> Option<PathBuf> {
 
 fn default_user_data() -> anyhow::Result<PathBuf> {
     let home = home_dir().ok_or_else(|| anyhow::anyhow!("HOME or USERPROFILE is not set"))?;
-    // Artur: all user data lives in ~/.rscode, product.json `dataFolderName`.
-    let dir = home.join(".rscode");
-    move_legacy_user_data(&home.join(".vsrustium"), &dir)?;
+    // Use a separate profile. Never migrate data from another editor installation.
+    let dir = home.join(product::get("dataFolderName").as_str().unwrap_or(".kinoweft"));
     std::fs::create_dir_all(&dir)?;
     Ok(dir)
 }
 
-/// The data folder of VSRustium, the port's name before RSCode, becomes RSCode's on its first start.
-fn move_legacy_user_data(legacy: &Path, dir: &Path) -> anyhow::Result<()> {
-    if dir.exists() || !legacy.is_dir() {
-        return Ok(());
-    }
-    std::fs::rename(legacy, dir).with_context(|| format!("moving {} to {}", legacy.display(), dir.display()))
-}
-
 #[test]
-fn the_vsrustium_data_folder_moves_once_and_never_over_rscode_data() {
-    let home = std::env::temp_dir().join(format!("rscode-legacy-data-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&home);
-    let (legacy, dir) = (home.join(".vsrustium"), home.join(".rscode"));
-    std::fs::create_dir_all(legacy.join("User")).unwrap();
-    std::fs::write(legacy.join("User/settings.json"), "{}").unwrap();
-    move_legacy_user_data(&legacy, &dir).unwrap();
-    assert!(dir.join("User/settings.json").is_file() && !legacy.exists());
-    std::fs::create_dir_all(&legacy).unwrap();
-    move_legacy_user_data(&legacy, &dir).unwrap();
-    assert!(legacy.is_dir() && dir.join("User/settings.json").is_file());
-    std::fs::remove_dir_all(&home).unwrap();
+fn kinoweft_uses_an_independent_profile() {
+    assert_eq!(product::get("dataFolderName"), ".kinoweft");
 }

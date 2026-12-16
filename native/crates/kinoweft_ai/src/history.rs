@@ -65,7 +65,9 @@ impl Entry {
         }
     }
     pub fn visible_text(&self) -> &str {
-        self.original_prompt.as_deref().unwrap_or(&self.message.content)
+        self.original_prompt
+            .as_deref()
+            .unwrap_or(&self.message.content)
     }
 }
 
@@ -104,7 +106,11 @@ impl Thread {
                 .chars()
                 .take(52)
                 .collect();
-            self.title = if title.is_empty() { "图片对话".into() } else { title };
+            self.title = if title.is_empty() {
+                "图片对话".into()
+            } else {
+                title
+            };
         }
         self.entries.push(Arc::new(entry));
     }
@@ -130,8 +136,18 @@ impl Thread {
     /// on the parent. Keep the most recent complete interaction without cutting a
     /// tool call from its result, or just the outline for one very large turn.
     pub fn compact(&self) -> Result<Self> {
-        let recent = self.entries.iter().rposition(|e| e.message.role == "user").context("没有可压缩的对话")?;
-        let first = if recent > 0 && self.entries[recent..].iter().map(|e| e.message.content.len()).sum::<usize>() < 24_000 {
+        let recent = self
+            .entries
+            .iter()
+            .rposition(|e| e.message.role == "user")
+            .context("没有可压缩的对话")?;
+        let first = if recent > 0
+            && self.entries[recent..]
+                .iter()
+                .map(|e| e.message.content.len())
+                .sum::<usize>()
+                < 24_000
+        {
             recent
         } else {
             self.entries.len()
@@ -163,7 +179,11 @@ impl Thread {
         next.title = format!("精简 · {}", self.title.trim_start_matches("精简 · "));
         let summary = format!("此前对话摘录（本地压缩）\n{}", summaries.join("\n"));
         next.push(Entry::new(Message::text("user", summary), &self.model, ""));
-        next.push(Entry::new(Message::text("assistant", "已保留上述上下文。"), &self.model, ""));
+        next.push(Entry::new(
+            Message::text("assistant", "已保留上述上下文。"),
+            &self.model,
+            "",
+        ));
         next.entries.extend_from_slice(&self.entries[first..]);
         Ok(next)
     }
@@ -188,11 +208,18 @@ impl Thread {
             {
                 continue;
             }
-            if m.role != "tool" && m.content.is_empty() && m.images.is_empty() && m.tool_calls.is_empty() {
+            if m.role != "tool"
+                && m.content.is_empty()
+                && m.images.is_empty()
+                && m.tool_calls.is_empty()
+            {
                 continue;
             }
             if !model.vision && !m.images.is_empty() {
-                ensure!(Some(i) != latest, "当前模型不支持图片，请选择视觉模型或移除图片");
+                ensure!(
+                    Some(i) != latest,
+                    "当前模型不支持图片，请选择视觉模型或移除图片"
+                );
                 m.images.clear();
                 m.content.push_str("\n[此前的图片已省略]");
             }
@@ -217,10 +244,12 @@ impl Thread {
                 }
                 if !m.tool_calls.is_empty() {
                     start = messages.len();
-                    if m.tool_calls
-                        .iter()
-                        .any(|call| !valid_call(call) || expected.insert(call.id.clone(), call.name.clone()).is_some())
-                    {
+                    if m.tool_calls.iter().any(|call| {
+                        !valid_call(call)
+                            || expected
+                                .insert(call.id.clone(), call.name.clone())
+                                .is_some()
+                    }) {
                         expected.clear();
                         continue;
                     }
@@ -231,7 +260,12 @@ impl Thread {
                         }
                     }
                     if !tools {
-                        let names = m.tool_calls.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ");
+                        let names = m
+                            .tool_calls
+                            .iter()
+                            .map(|c| c.name.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ");
                         m.content.push_str(&format!("\n[此前调用 {names}]"));
                         m.tool_calls.clear();
                     }
@@ -250,9 +284,13 @@ pub(crate) fn valid_call(c: &crate::api::Call) -> bool {
     !c.id.trim().is_empty()
         && c.id.len() <= 512
         && (1..=64).contains(&c.name.len())
-        && c.name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        && c.name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
         && c.arguments.is_object()
-        && c.signature.as_ref().is_none_or(|s| !s.trim().is_empty() && s.len() <= 1_000_000)
+        && c.signature
+            .as_ref()
+            .is_none_or(|s| !s.trim().is_empty() && s.len() <= 1_000_000)
 }
 
 #[derive(Clone, Debug, Default)]
@@ -364,11 +402,20 @@ impl History {
                 |r| r.get::<_, i64>(0),
             )? as usize
         };
-        ensure!(count <= thread.entries.len(), "不能覆盖已有历史，请从该条消息创建分支");
+        ensure!(
+            count <= thread.entries.len(),
+            "不能覆盖已有历史，请从该条消息创建分支"
+        );
         for (i, entry) in thread.entries.iter().enumerate().skip(count) {
             tx.execute(
                 "INSERT INTO messages(scope,thread,ordinal,text,payload) VALUES(?,?,?,?,?)",
-                params![self.scope, thread.id, i as i64, entry.visible_text(), serde_json::to_vec(entry)?],
+                params![
+                    self.scope,
+                    thread.id,
+                    i as i64,
+                    entry.visible_text(),
+                    serde_json::to_vec(entry)?
+                ],
             )?;
         }
         tx.commit()?;
@@ -378,15 +425,16 @@ impl History {
 
     pub fn load(&self, id: &str) -> Result<Thread> {
         let conn = self.connection()?;
-        let (parent, title, model, mode, revision): (Option<String>, String, String, String, i64) = conn
-            .query_row(
+        let (parent, title, model, mode, revision): (Option<String>, String, String, String, i64) =
+            conn.query_row(
                 "SELECT parent,title,model,mode,revision FROM threads WHERE scope=? AND id=?",
                 params![self.scope, id],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
             )
             .optional()?
             .context("未找到该会话")?;
-        let mut stmt = conn.prepare("SELECT payload FROM messages WHERE scope=? AND thread=? ORDER BY ordinal")?;
+        let mut stmt = conn
+            .prepare("SELECT payload FROM messages WHERE scope=? AND thread=? ORDER BY ordinal")?;
         let rows = stmt.query_map(params![self.scope, id], |r| r.get::<_, Vec<u8>>(0))?;
         let mut entries = Vec::new();
         for row in rows {
@@ -411,30 +459,37 @@ impl History {
             (SELECT 1 FROM messages WHERE scope=?1 AND thread=t.id AND instr(lower(text),lower(?3))>0))
             ORDER BY updated DESC,rowid DESC LIMIT 100 OFFSET ?4",
         )?;
-        let rows = stmt.query_map(params![self.scope, archived, term.trim(), offset as i64], |r| {
-            Ok(Summary {
-                id: r.get(0)?,
-                title: r.get(1)?,
-                model: r.get(2)?,
-                updated: r.get(3)?,
-                archived: r.get(4)?,
-                parent: r.get(5)?,
-            })
-        })?;
+        let rows = stmt.query_map(
+            params![self.scope, archived, term.trim(), offset as i64],
+            |r| {
+                Ok(Summary {
+                    id: r.get(0)?,
+                    title: r.get(1)?,
+                    model: r.get(2)?,
+                    updated: r.get(3)?,
+                    archived: r.get(4)?,
+                    parent: r.get(5)?,
+                })
+            },
+        )?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     pub fn archive(&self, id: &str, value: bool) -> Result<()> {
         let conn = self.connection()?;
-        let n = conn.execute("UPDATE threads SET archived=? WHERE scope=? AND id=?", params![value, self.scope, id])?;
+        let n = conn.execute(
+            "UPDATE threads SET archived=? WHERE scope=? AND id=?",
+            params![value, self.scope, id],
+        )?;
         ensure!(n == 1, "会话不存在");
         Ok(())
     }
 
     pub fn delete(&self, id: &str) -> Result<()> {
-        let n = self
-            .connection()?
-            .execute("DELETE FROM threads WHERE scope=? AND id=?", params![self.scope, id])?;
+        let n = self.connection()?.execute(
+            "DELETE FROM threads WHERE scope=? AND id=?",
+            params![self.scope, id],
+        )?;
         ensure!(n == 1, "会话不存在");
         Ok(())
     }
@@ -487,7 +542,11 @@ mod tests {
 
     fn conversation() -> Thread {
         let mut t = Thread::new("a", Mode::Agent);
-        for (role, msg) in [("user", "解释代码"), ("assistant", "Some Example"), ("user", "继续")] {
+        for (role, msg) in [
+            ("user", "解释代码"),
+            ("assistant", "Some Example"),
+            ("user", "继续"),
+        ] {
             t.push(Entry::new(Message::text(role, msg), "a", ""));
         }
         t

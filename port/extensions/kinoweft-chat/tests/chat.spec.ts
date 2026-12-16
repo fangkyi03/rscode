@@ -1,0 +1,196 @@
+import {test,expect,type Page} from '@playwright/test'
+import {resolve} from 'node:path'
+import type {PublicState,Action,Model} from '../src/types.ts'
+const dist=resolve(import.meta.dirname,'..','dist')
+const models:Model[]=Array.from({length:8},(_,i)=>({id:'catalog-'+i,name:'模型 '+i+' Long display name',efforts:i===1?[]:['low','high'],context:65536,source:'cloud',tools:true,vision:true,provider:'fixture',free:i===3,max_output:4096,input_price:0,output_price:0,cache_price:0}))
+const base:PublicState={scope:'scope',workspace:'sample',trusted:true,models,session:{id:'s',model:'cloud:catalog-0',title:'',mode:'agent',updated:12345,archived:false},profile:{user:{id:'member',email:'user@example.org'},wallet:{paid:5,free:1,checked_in:false,streak:3}},effort:'low',phase:'idle',total:0,rows:[],queue:[],changes:[],attachments:[],estimated:100,recent:[],jobs:[],toolNames:[],skillNames:[],isTab:false,focusMode:false,attachOpenFile:true,attachSelection:true,readApproved:false,cliReady:true,project:{skills:[],rules:['AGENTS.md'],agents:[{name:'review',description:'检查代码'}],commands:[{name:'notes',description:'生成发布说明'}],hooks:['Stop · test']}}
+async function state(page:Page,patch:Partial<PublicState>={}){
+ await page.evaluate(s=>window.dispatchEvent(new MessageEvent('message',{data:{type:'state',state:s}})),{...base,...patch})
+}
+async function actions(page:Page,type:string){return page.evaluate(type=>((window as any).out as Action[]).filter(m=>m.type===type),type)}
+async function setup(page:Page){
+ await page.setContent('<!doctype html><html lang="zh-CN"><meta name="viewport" content="width=device-width, initial-scale=1"><body><div id="app"></div></body></html>')
+ await page.evaluate(()=>{const w=window as any;w.out=[];w.acquireVsCodeApi=()=>({getState:()=>w.saved,setState:(d:any)=>{w.saved=d},postMessage:(m:Action)=>w.out.push(m)})})
+ await page.addStyleTag({path:resolve(dist,'chat.css')});await page.addScriptTag({path:resolve(dist,'chat.js')})
+ await expect.poll(async()=>(await actions(page,'ready')).length).toBe(1);await state(page);await expect(page.getByLabel('聊天输入框')).toBeVisible()
+}
+for(const width of [270,320,390,680])test(`two-line command picker, keyboard navigation and icons at ${width}px`,async({page})=>{
+ await page.setViewportSize({width,height:700});await setup(page);const input=page.getByLabel('聊天输入框');await input.fill('/')
+ const first=page.getByRole('menuitem').first();await expect(first.locator('code')).toHaveText('/new');await expect(first.locator('small')).toHaveText('新建会话')
+ const name=(await first.locator('code').boundingBox())!,description=(await first.locator('small').boundingBox())!;expect(description.y).toBeGreaterThanOrEqual(name.y+name.height-1);expect(Math.abs(description.x-name.x)).toBeLessThan(1)
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+ expect(await page.locator('header button svg').count()).toBeGreaterThanOrEqual(4)
+ for(const el of [page.locator('.model-picker'),page.locator('.effort-picker'),page.locator('button.send')]){const box=(await el.boundingBox())!;expect(box.x).toBeGreaterThanOrEqual(0);expect(box.x+box.width).toBeLessThanOrEqual(width);expect(box.width).toBeGreaterThan(20)}
+ await input.press('ArrowDown');await expect(page.locator('.commands .selected code')).toHaveText('/history');await input.fill('/思考');await input.press('Enter');await expect(page.getByRole('menu',{name:'思考强度'})).toBeVisible();await input.press('Escape');await input.fill('/notes');await input.press('Enter');await expect(input).toHaveValue('/notes ')
+})
+test('select effort, filter backend catalog, attach image and queue an immutable draft',async({page})=>{
+ await setup(page);await page.getByLabel('思考强度 · 低').click();const picker=page.getByRole('menu',{name:'思考强度'});await expect(picker.locator('button')).toHaveCount(3);await picker.getByRole('button',{name:/^高/}).click();expect((await actions(page,'effort')).at(-1)).toMatchObject({effort:'high'})
+ await page.locator('.model-picker').click();await page.getByLabel('搜索模型').fill('catalog-5');await page.getByRole('button',{name:/^模型 5/}).click();expect((await actions(page,'model')).at(-1)).toMatchObject({model:'cloud:catalog-5'})
+ const t=page.getByLabel('聊天输入框');await t.evaluate(el=>{const data=new DataTransfer();data.items.add(new File([new Uint8Array([137,80,78,71,13,10,26,10,1])],'image.png',{type:'image/png'}));el.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true}))});await expect.poll(async()=>(await actions(page,'image')).at(-1)?.label).toBe('image.png')
+ await state(page,{phase:'thinking',automatic:{id:'sel',label:'hello.ts#1',kind:'selection'}});await t.fill('next');await t.press('Enter');expect((await actions(page,'send')).at(-1)).toMatchObject({text:'next',auto:'sel',session:'s'});await t.press('Escape');expect((await actions(page,'stop')).length).toBe(1)
+})
+test('partial approval, decline and native diff actions stay bound to the displayed edit',async({page})=>{
+ await setup(page);await state(page,{phase:'approval',pending:{id:'p',kind:'edit',title:'修改 main.ts',detail:'确认修改',path:'main.ts',diff:'--- a/main.ts\n+++ b/main.ts\n@@ -1 +1 @@\n-a\n+b\n@@ -15 +15 @@\n-c\n+d\n',hunks:2}})
+ await page.getByText('对比',{exact:true}).click();expect((await actions(page,'preview')).length).toBe(1);await page.getByRole('checkbox').first().uncheck();await page.getByText('应用所选更改').click();expect((await actions(page,'decide')).at(-1)).toMatchObject({id:'p',approved:true,selected:[1]});await page.getByText('拒绝',{exact:true}).click();expect((await actions(page,'decide')).at(-1)).toMatchObject({id:'p',approved:false})
+})
+test('memory and rules only become active by explicit selection, child approvals are reachable',async({page})=>{
+ await setup(page);const t=page.getByLabel('聊天输入框');await t.fill('/memory');await t.press('Enter');await page.getByLabel('项目记忆',{exact:true}).fill('test only');await page.getByText('保存记忆',{exact:true}).click();expect((await actions(page,'memorySave')).at(-1)?.value).toBe('test only');expect(await actions(page,'memoryUse')).toHaveLength(0)
+ await page.getByLabel('启用规则 AGENTS.md').click();expect((await actions(page,'rule')).at(-1)?.path).toBe('AGENTS.md');await page.getByLabel('返回聊天').click();await state(page,{jobs:[{id:'j',title:'测试任务',target:'child',started:0,output:'处理中',pending:true,state:'running'}]});await page.getByText('子任务等待审批').click();await page.getByText('查看审批').click();expect((await actions(page,'load')).at(-1)?.id).toBe('child')
+})
+test('untrusted project UI and Markdown isolate executable content',async({page})=>{
+ await setup(page);const text='<img src=x onerror="alert(1)">\n\n[bad](javascript:alert(2))\n\n```ts\nconst x=1\n```';await state(page,{trusted:false,total:1,rows:[{id:'r',role:'assistant',model:'cloud:catalog-0',mode:'ask',text,time:0,modelName:'model',turn:'a'}]});await expect(page.locator('.markdown img,.markdown a')).toHaveCount(0);await page.locator('[data-code=copy]').click();expect((await actions(page,'code')).at(-1)).toMatchObject({op:'copy',text:'const x=1\n'});const t=page.getByLabel('聊天输入框');await t.fill('/memory');await t.press('Enter');await expect(page.locator('.secondary')).toContainText('信任本机工作区');await expect(page.getByLabel('项目记忆',{exact:true})).toHaveCount(0)
+})
+
+test('recent work opens in place and history search leaves the draft and composer visible',async({page})=>{
+ await setup(page); const previous={...base.session,id:'prev',title:'修复同步失败时的重试',updated:Date.now()-60000}
+ await state(page,{recent:[previous]}); const input=page.getByLabel('聊天输入框'); await input.fill('待补充')
+ await expect(page.getByRole('button',{name:/修复同步失败/})).toBeVisible({timeout:1000})
+ await page.getByLabel('历史会话',{exact:true}).click()
+ const find=page.getByRole('searchbox',{name:'搜索会话'});await expect(find).toBeFocused();await expect(input).toBeVisible();await find.fill('同步')
+ await expect.poll(async()=>(await actions(page,'history')).at(-1)?.query).toBe('同步')
+ await find.press('Escape');await expect(input).toHaveValue('待补充');await expect(input).toBeFocused()
+ await page.getByRole('button',{name:/修复同步失败/}).click();expect((await actions(page,'load')).at(-1)?.id).toBe('prev')
+})
+test('model, effort, selection and mode stay in the prompt box, including in a narrow panel',async({page})=>{
+ await setup(page);await state(page,{automatic:{id:'sel',label:'src/components/editor/Toolbar.tsx#10-16',kind:'selection'}})
+ const box=page.locator('.composer');await expect(box.locator('.model-picker')).toBeVisible({timeout:1000});await expect(box.locator('.effort-picker')).toBeVisible();
+ for(const width of [260,295,320,375,480,720]){
+   await page.setViewportSize({width,height:620});const c=(await box.boundingBox())!;const widgets=await box.locator('button:visible').evaluateAll(els=>els.map(el=>el.getBoundingClientRect().toJSON()))
+   for(const [i,r] of widgets.entries()){
+     expect(r.left).toBeGreaterThanOrEqual(c.x);expect(r.right).toBeLessThanOrEqual(c.x+c.width+1);expect(r.width).toBeGreaterThanOrEqual(20)
+     for(const other of widgets.slice(i+1)) expect(Math.min(other.right,r.right)-Math.max(other.left,r.left)<1||Math.min(other.bottom,r.bottom)-Math.max(other.top,r.top)<1).toBeTruthy()
+   }
+ }
+ await box.getByRole('button',{name:/移除.*Toolbar/}).click();expect((await actions(page,'remove')).at(-1)?.id).toBe('sel')
+ await box.locator('.model-picker').click();const search=page.getByLabel('搜索模型');await expect(search).toBeFocused();await search.fill('catalog-5');await search.press('Enter');expect((await actions(page,'model')).at(-1)?.model).toBe('cloud:catalog-5')
+})
+test('tool timeline distinguishes a file read from an edit and review replaces the prompt until resolved',async({page})=>{
+ await setup(page);const row={mode:'agent' as const,turn:'t',modelName:'Test',model:'cloud:catalog-0',time:1}
+ await state(page,{total:3,rows:[{...row,id:'1',role:'user',text:'检查文件'},{...row,id:'2',role:'assistant',text:'',calls:['read_file']},{...row,id:'3',role:'tool',tool:'read_file',text:'read result',call:'{"path":"src/app.ts"}'}]})
+ const summary=page.locator('details.tool summary');await expect(summary).toContainText('app.ts',{timeout:1000});await expect(summary).toContainText('读取');await expect(page.getByText('read result')).toBeHidden();await summary.click();await expect(page.getByText('read result')).toBeVisible()
+ await state(page,{phase:'approval',pending:{id:'one',kind:'edit',title:'修改 app.ts',path:'app.ts',diff:'@@ -1 +1 @@\n-x\n+y',detail:'说明'}})
+ await expect(page.getByLabel('聊天输入框')).toBeHidden();await expect(page.getByRole('button',{name:/允许一次/})).toBeVisible();await page.keyboard.press('Escape');expect((await actions(page,'decide')).at(-1)).toMatchObject({id:'one',approved:false});expect(await actions(page,'stop')).toHaveLength(0)
+})
+
+test('light theme swaps the panel background and preserves legible shortcut chips',async({page})=>{
+ await setup(page);await page.evaluate(()=>document.body.className='vscode-light')
+ const colors=await page.evaluate(()=>{
+  const box=document.createElement('div');box.style.cssText='position:absolute;top:0';document.body.appendChild(box)
+  const rgb=(color:string)=>{const ctx=document.createElement('canvas').getContext('2d')!;ctx.fillStyle=color;ctx.fillRect(0,0,1,1);return Array.from(ctx.getImageData(0,0,1,1).data)}
+  const panel=getComputedStyle(document.body);const key=getComputedStyle(document.querySelector('kbd')!)
+  const foreground=rgb(panel.color),background=rgb(panel.backgroundColor),chip=rgb(key.backgroundColor);box.remove();return {foreground,background,chip}
+ });expect(colors.background[3]).toBe(255);expect(colors.background[0]-colors.foreground[0]).toBeGreaterThan(120);expect(colors.chip[0]).toBeGreaterThan(170)
+})
+test('chat remains usable while a list of queued prompts and large attachments are present',async({page})=>{
+ await page.setViewportSize({width:295,height:445});await setup(page)
+ const queue=Array.from({length:8},(_,i)=>({id:String(i),text:'当前任务完成后继续修改更多文件。'.repeat(6),labels:[]}))
+ await state(page,{queue,phase:'thinking',total:1,rows:[{id:'one',role:'user',text:'继续修改',mode:'agent',turn:'t',modelName:'Test',model:'cloud:catalog-0',time:1}]})
+ expect((await page.locator('.transcript').boundingBox())!.height).toBeGreaterThan(90);await expect(page.getByLabel('停止生成')).toBeInViewport();await page.locator('.model-picker').click();await expect(page.getByLabel('搜索模型')).toBeInViewport()
+})
+test('history can be closed without changing a draft or opening a previous result while searching',async({page})=>{
+ await setup(page);await state(page,{recent:[{...base.session,title:'Older',id:'older'}]});await page.getByLabel('历史会话',{exact:true}).click()
+ const search=page.getByLabel('搜索会话',{exact:true});await search.fill('unrelated');await search.press('Enter');expect(await actions(page,'load')).toHaveLength(0)
+})
+
+const meta={mode:'agent' as const,turn:'t',modelName:'Test',model:'cloud:catalog-0',time:1}
+test('plan review opens in place, keeps the original draft and routes comments to the displayed version',async({page})=>{
+ await setup(page);const input=page.getByLabel('聊天输入框');await input.fill('draft')
+ const rows=[{...meta,id:'plan-1',mode:'plan' as const,role:'assistant' as const,text:'# 迁移\n只处理网络层'}]
+ await state(page,{session:{...base.session,mode:'plan'},plan:{id:'plan-1',comments:[]},total:1,rows})
+ const review=page.getByRole('region',{name:'审阅计划'});await expect(review).toBeVisible({timeout:700});await expect(input).toHaveCount(0)
+ await review.getByText('查看计划').click();expect((await actions(page,'planDocument')).at(-1)?.id).toBe('plan-1')
+ await review.getByRole('button',{name:'按计划执行'}).click();expect((await actions(page,'planReview')).at(-1)).toMatchObject({id:'plan-1',action:'execute'})
+ await state(page,{session:{...base.session,mode:'plan'},plan:{id:'plan-1',comments:[{id:'c',start:2,end:2,text:'先验证接口'}]},total:1,rows})
+ await expect(review).toContainText('先验证接口');await expect(review.getByRole('button',{name:'按计划执行'})).toHaveCount(0)
+ await review.getByLabel('计划反馈').fill('请修改');await review.getByText('发送反馈').click();expect((await actions(page,'planReview')).at(-1)).toMatchObject({id:'plan-1',action:'feedback',note:'请修改'})
+ await state(page,{total:1,rows,phase:'thinking'});await expect(input).toHaveValue('draft')
+})
+test('queue controls edit in place and Escape cancels editing without stopping the current generation',async({page})=>{
+ await page.setViewportSize({width:310,height:510});await setup(page);const input=page.getByLabel('聊天输入框');await input.fill('current draft')
+ await state(page,{phase:'thinking',queue:[{id:'m',text:'later',labels:['app.ts#5-6']},{id:'n',text:'last',labels:[]}]})
+ const button=page.getByRole('button',{name:'2 条排队消息'});await expect(button).toBeVisible({timeout:700});await button.click()
+ await page.getByLabel('编辑排队消息').first().click();expect(await actions(page,'pauseQueue')).toHaveLength(1)
+ const editor=page.getByLabel('排队消息内容');await editor.fill('new');await editor.press('Escape');await expect(editor).toHaveCount(0);expect(await actions(page,'stop')).toHaveLength(0)
+ await page.getByLabel('编辑排队消息').first().click();await editor.fill('edited');await editor.press('Enter');expect((await actions(page,'editQueued')).at(-1)).toMatchObject({id:'m',text:'edited'});await expect(input).toHaveValue('current draft')
+ await page.getByLabel('上移消息').last().click();expect((await actions(page,'moveQueued')).at(-1)).toMatchObject({id:'n',direction:-1})
+ await expect(page.getByLabel('加入队列')).toBeVisible();await input.fill('');await page.getByLabel('停止生成').click();expect(await actions(page,'stop')).toHaveLength(1)
+})
+test('rewind menu provides four options on a prompt, even if the edit arrived in a later turn',async({page})=>{
+ await setup(page);await state(page,{rows:[{...meta,id:'msg',role:'user',text:'earlier'},{...meta,turn:'later',id:'next',role:'user',text:'change'}],total:2,changes:[{id:'x',turn:'later',path:'a',time:3,state:'applied',added:1,removed:2}]})
+ const user=page.locator('article.user').first();await user.hover();const btn=user.getByLabel('回退到这里');await expect(btn).toBeVisible({timeout:700});await btn.click()
+ const menu=page.getByRole('dialog',{name:'回退到这里'});for(const name of ['仅回退代码','从这里分支','分支并回退代码','回退会话'])await expect(menu.getByText(name,{exact:true})).toBeVisible()
+ await page.keyboard.press('Escape');await expect(menu).toHaveCount(0);expect(await actions(page,'rewind')).toHaveLength(0)
+ await user.hover();await btn.click();await menu.getByText('分支并回退代码',{exact:true}).click();expect((await actions(page,'rewind')).at(-1)).toMatchObject({id:'msg',action:'both'})
+})
+
+async function dispatch(page:Page,m:Action){await page.evaluate(m=>window.dispatchEvent(new MessageEvent('message',{data:m})),m)}
+test('Option+K inserts an editable selection reference at the active caret and removes the frozen snapshot with it',async({page})=>{
+ await setup(page);const t=page.getByLabel('聊天输入框');await t.fill('请读 的实现');await t.evaluate((node:HTMLTextAreaElement)=>node.setSelectionRange(3,3))
+ const selection={id:'sel:sample',kind:'selection' as const,label:'src/app.ts#5-10',reference:'@src/app.ts#5-10'}
+ await state(page,{attachments:[selection]});await dispatch(page,{type:'reference',session:'s',id:selection.id,reference:selection.reference})
+ await expect(t).toHaveValue('请读 @src/app.ts#5-10 的实现',{timeout:800});await expect(t).toBeFocused()
+ await t.fill('请读 的实现');expect((await actions(page,'remove')).at(-1)).toMatchObject({id:selection.id})
+ await dispatch(page,{type:'reference',session:'stale',id:selection.id,reference:selection.reference});await expect(t).toHaveValue('请读 的实现')
+})
+test('file search at the caret ignores stale results and only replaces the current fragment',async({page})=>{
+ await setup(page);const t=page.getByLabel('聊天输入框');await t.fill('阅读  并总结');await t.evaluate((node:HTMLTextAreaElement)=>node.setSelectionRange(3,3));await page.keyboard.insertText('@src')
+ await expect.poll(async()=>(await actions(page,'files')).at(-1)?.query,{timeout:1000}).toBe('src');const first=(await actions(page,'files')).at(-1)!
+ await page.keyboard.insertText('/a');await expect.poll(async()=>(await actions(page,'files')).at(-1)?.query).toBe('src/a');const second=(await actions(page,'files')).at(-1)!
+ await dispatch(page,{type:'files',session:'s',request:first.request,items:['stale']});await expect(page.getByText('stale')).toHaveCount(0)
+ await dispatch(page,{type:'files',session:'s',request:second.request,items:['src/a.ts']});await t.press('Tab');expect((await actions(page,'attach')).at(-1)).toMatchObject({kind:'mention',path:'src/a.ts'})
+ await expect(t).toHaveValue('阅读 @src/a.ts 并总结');await t.press('Enter');expect(await actions(page,'send')).toHaveLength(0)
+ await dispatch(page,{type:'attached',session:'s',reference:'@src/a.ts'});await t.press('Enter');expect((await actions(page,'send')).at(-1)?.text).toBe('阅读 @src/a.ts 并总结')
+})
+test('failed attachment or changed draft cannot silently attach an old file',async({page})=>{
+ await setup(page);const t=page.getByLabel('聊天输入框');await t.fill('@a');await expect.poll(async()=>(await actions(page,'files')).length,{timeout:1200}).toBe(1)
+ const req=(await actions(page,'files')).at(-1)!;await dispatch(page,{type:'files',session:'s',request:req.request,items:['a.ts']});await t.press('Tab');await t.fill('other')
+ await dispatch(page,{type:'attached',session:'s',reference:'@a.ts',id:'old-file'});expect((await actions(page,'remove')).at(-1)?.id).toBe('old-file');await expect(t).toHaveValue('other')
+})
+test('editor-side hunk decisions and manual edits refresh approval controls, even on the same proposal id',async({page})=>{
+ await setup(page);const request={id:'p',kind:'edit' as const,title:'修改 main.ts',detail:'确认修改',path:'main.ts',diff:'--- a/main.ts\n+++ b/main.ts\n@@ -1 +1 @@\n-a\n+b\n@@ -15 +15 @@\n-c\n+d\n',hunks:2}
+ await state(page,{pending:request,phase:'approval'});await page.getByRole('checkbox').first().uncheck();expect((await actions(page,'selectHunks')).at(-1)).toMatchObject({id:'p',selected:[1],revision:0})
+ await state(page,{pending:{...request,selected:[0],decided:[1],revision:2},phase:'approval'});await expect(page.getByRole('checkbox').last()).not.toBeChecked()
+ await state(page,{pending:{...request,selected:[0],hunks:1,modified:true,revision:3},phase:'approval'});await page.getByText('应用手动调整').click();expect((await actions(page,'decide')).at(-1)).toMatchObject({id:'p',approved:true,revision:3,selected:[0]})
+})
+
+test('welcome is a dedicated login screen with automatic and manual authorization',async({page})=>{
+ await page.setViewportSize({width:270,height:600});await setup(page);const guest={profile:undefined,models:[]}
+ await state(page,{...guest,auth:{stage:'restoring'}});await expect(page.getByText('正在恢复登录…')).toBeVisible();await expect(page.getByLabel('聊天输入框')).toHaveCount(0)
+ await state(page,{...guest,auth:{stage:'signedOut'}});await page.getByRole('button',{name:'使用 Google 登录'}).click();expect(await actions(page,'login')).toHaveLength(1)
+ const waiting={stage:'waiting' as const,attempt:'a',opened:false,canCopy:true}
+ await state(page,{...guest,auth:waiting});await expect(page.getByText('未能打开浏览器')).toBeVisible();await page.getByRole('button',{name:'复制登录链接'}).click();expect((await actions(page,'copyLogin')).at(-1)).toMatchObject({attempt:'a'});await page.getByRole('button',{name:'重新打开浏览器'}).click();expect((await actions(page,'reopenLogin')).length).toBe(1)
+ const field=page.getByLabel('一次性授权码');await field.fill('error');await expect(page.getByRole('button',{name:'继续'})).toBeDisabled();const code='u'.repeat(43);await field.fill(code);await field.press('Enter');expect((await actions(page,'completeLogin')).at(-1)).toMatchObject({attempt:'a',code});expect(await page.evaluate(()=>JSON.stringify((window as any).saved))).not.toContain(code)
+ await state(page,{...guest,auth:{...waiting,attempt:'b',opened:true}});await expect(field).toHaveValue('');await field.press('Escape');expect((await actions(page,'cancelLogin')).at(-1)).toMatchObject({attempt:'b'});expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(270)
+ await state(page,{...guest,auth:{stage:'expired',error:'登录已过期，请重新登录'}});await expect(page.getByRole('alert')).toContainText('登录已过期');await expect(page.getByRole('button',{name:'使用 Google 登录'})).toBeVisible()
+})
+test('slash status, switch login, cancellation and sign out protect the original draft',async({page})=>{
+ await setup(page);const input=page.getByLabel('聊天输入框');await input.fill('/status');await input.press('Enter');await expect(page.getByText('user@example.org',{exact:true})).toBeVisible();await page.getByLabel('返回聊天').click();await input.fill('保留草稿');await page.getByLabel('命令菜单').click();await page.getByRole('menuitem',{name:/切换账号/}).click();await expect(page.getByRole('button',{name:'使用 Google 登录'})).toBeVisible();expect(await actions(page,'login')).toHaveLength(0);await page.getByRole('button',{name:'取消切换'}).click();await expect(input).toHaveValue('保留草稿')
+ await input.fill('/login');await input.press('Enter');await page.getByRole('button',{name:'使用 Google 登录'}).click();expect(await actions(page,'login')).toHaveLength(1);await state(page,{auth:{stage:'waiting',attempt:'a',opened:true,canCopy:true}});await page.getByRole('button',{name:'取消登录'}).click();expect(await actions(page,'cancelLogin')).toHaveLength(1);await state(page,{auth:{stage:'signedIn'}});await expect(input).toBeVisible();await input.fill('/logout');await input.press('Enter');await page.getByRole('button',{name:'确认退出'}).click();expect(await actions(page,'logout')).toHaveLength(1)
+})
+test('service addresses cannot be seen or edited on login, status, picker and settings',async({page})=>{
+ await setup(page);const check=async()=>{expect(await page.locator('#app').innerHTML()).not.toMatch(/127\.0\.0\.1|localhost|:18994|auth\/google|服务地址|后台服务|连接设置|example\.test:8080/)}
+ const payload={gateway:'http://127.0.0.1:18994'} as any
+ await state(page,{...payload,profile:undefined});await check();await state(page,{...payload,profile:undefined,auth:{stage:'waiting',attempt:'a',manualUrl:'https://example.test:8080/auth/google/start'}});await check();await state(page,{...payload,auth:{stage:'signedIn'}})
+ const t=page.getByLabel('聊天输入框');for(const command of ['/status','/settings','/model']){await t.fill(command);await t.press('Enter');await check();await page.keyboard.press('Escape')}
+})
+
+test('selected line count, permission modes and session header follow the extension controls',async({page})=>{
+ await setup(page);await page.setViewportSize({width:480,height:680});await state(page,{session:{...base.session,title:'测试标题'},automatic:{kind:'selection',label:'very/deep/path/Widget.ts#4-12',id:'sel'}})
+ await expect(page.getByText('已选 9 行')).toBeVisible();await expect(page.getByLabel('查看书签')).toBeVisible();await page.locator('.mode-picker').click();const menu=page.locator('.popup.mode');await expect(menu).toContainText('手动');await expect(menu).toContainText('接受编辑');await expect(menu).not.toContainText('问答');await page.keyboard.press('Escape');await page.getByLabel('聊天输入框').press('Shift+Tab');expect((await actions(page,'mode')).at(-1)?.mode).toBe('edits')
+ await state(page,{phase:'streaming',stream:'测试'});await expect(page.getByLabel('停止生成')).toBeVisible();await page.getByLabel('聊天输入框').fill('next');await expect(page.getByLabel('加入队列')).toBeVisible();await expect(page.getByLabel('停止生成')).toHaveCount(0)
+})
+test('numbered edit approval handles session edits, decline feedback, and keyboard without double submission',async({page})=>{
+ await setup(page);const pending={kind:'edit' as const,title:'修改 main.ts',path:'src/main.ts',id:'p1',detail:'说明',canAcceptEdits:true,diff:'@@ -1 +1 @@\n-a\n+b'}
+ await state(page,{phase:'approval',pending});const list=page.getByRole('group',{name:'工具审批'});await expect(list.getByRole('button',{name:/本次会话/})).toBeVisible();await page.keyboard.press('2');expect((await actions(page,'decide')).at(-1)).toMatchObject({id:'p1',approved:true,acceptEdits:true})
+ await state(page,{phase:'approval',pending:{...pending,id:'p2'}});await page.keyboard.press('4');const feedback=page.getByLabel('说明希望如何调整');await feedback.fill('保留原有 API');await feedback.press('Enter');expect((await actions(page,'decide')).at(-1)).toMatchObject({id:'p2',approved:false,note:'保留原有 API'});expect(await actions(page,'decide')).toHaveLength(2)
+})
+test('find and bookmark results jump to unloaded text and preserve draft',async({page})=>{
+ await setup(page);await state(page,{total:250,rows:[{...meta,id:'new',role:'user',text:'最后一个问题'}]});const input=page.getByLabel('聊天输入框');await input.fill('draft');await input.press('Meta+f');const find=page.getByRole('searchbox',{name:'搜索此会话'});await find.fill('早期');await expect.poll(async()=>(await actions(page,'findMessages')).at(-1)?.query).toBe('早期')
+ const first=(await actions(page,'findMessages')).at(-1)!;const hit={id:'e1',role:'assistant',text:'早期结果',time:1,modelName:'Test'};await dispatch(page,{...first,type:'matches',items:[hit]});await page.getByRole('button',{name:/早期结果/}).click();expect((await actions(page,'jump')).at(-1)?.id).toBe('e1');await expect(input).toHaveValue('draft')
+ await state(page,{total:250,rows:[{...meta,id:'e1',role:'assistant',text:'早期结果'}],later:true});await dispatch(page,{type:'locate',session:'s',id:'e1'});await expect(page.locator('#entry-e1')).toBeFocused();await page.getByLabel('查看书签').click();await expect.poll(async()=>(await actions(page,'findMessages')).at(-1)?.bookmarks).toBe(true);
+ await dispatch(page,{...first,type:'matches',items:[hit]});await expect(page.getByText('早期结果')).toHaveCount(0)
+})
+test('configured send and escape behavior, navigation and keyboard focus work with a draft',async({page})=>{
+ await setup(page);await state(page,{useCtrlEnterToSend:true,escapeStopsGeneration:false,phase:'thinking'});const input=page.getByLabel('聊天输入框');await input.fill('first');await input.press('Enter');await expect(input).toHaveValue('first\n');expect(await actions(page,'send')).toHaveLength(0);await input.press('Control+Enter');expect(await actions(page,'send')).toHaveLength(1);await input.press('Escape');expect(await actions(page,'stop')).toHaveLength(0)
+ await input.press('Meta+Alt+ArrowUp');expect((await actions(page,'prompt')).at(-1)?.direction).toBe(-1);await input.press('Control+Alt+f');expect(await actions(page,'focus')).toHaveLength(1);await expect(input).toBeVisible();await input.press('Meta+Escape');expect(await actions(page,'editorFocus')).toHaveLength(1)
+})

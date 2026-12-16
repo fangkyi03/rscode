@@ -1,0 +1,208 @@
+import {referenceName,mentionAt,insertReference,hasReference,dropReference} from '../src/references.ts'
+import {render,type ComponentChildren} from 'preact'
+import {useEffect,useLayoutEffect,useRef,useState} from 'preact/hooks'
+import {Gauge,Plus,History,PanelTopOpen,Ellipsis,ArrowUp,ChevronDown,Check,FileText,FolderOpen,Paperclip,SquareSlash,Square,Settings2,ArrowUpRight,BookOpen,Sparkles,Terminal,FileSearch,ChevronRight,ShieldCheck,X,Bookmark,GitBranch,Clock3,MessageSquare,LoaderCircle,ArrowDown,ArrowLeft,Search,Layers,CornerDownLeft,Lightbulb,PanelRight,RefreshCw,UserRound} from 'lucide-preact'
+import {effortLabels,supportedEfforts, type Effort, modes,modelKey,type PublicState,type Mode,type Action,type Summary,type Row} from '../src/types.ts'
+import {SignIn,SignOut,Account} from './login.tsx'
+import {PlanReview,Queue,Rewind} from './review.tsx'
+import {Project,Tasks} from './project.tsx'
+import {Start,HistoryMenu,Message,Activity} from './conversation.tsx'
+import {ModelMenu} from './model-menu.tsx'
+import {Find} from './find.tsx'
+import {ApprovalBox} from './approval.tsx'
+import {Markdown} from './markdown.tsx'
+import './style.css'
+declare function acquireVsCodeApi():{postMessage:(m:Action)=>void;getState:()=>{drafts?:Record<string,string>;id?:string}|undefined;setState:(data:unknown)=>void}
+const vscode=acquireVsCodeApi(),saved=vscode.getState()??{},drafts=saved.drafts??{}
+const Icon=({label,children,onClick,active=false}:{label:string;children:ComponentChildren;onClick:()=>void;active?:boolean})=><button class={'icon'+(active?' active':'')} aria-label={label} title={label} onClick={onClick}>{children}</button>
+const short=(v:string)=>v.split('/').pop()||v
+function selectionLabel(chip:NonNullable<PublicState['automatic']>){
+ const lines=chip.kind==='selection'&&/#(\d+)(?:-(\d+))?$/.exec(chip.label)
+ return lines?`已选 ${Math.max(1,Number(lines[2]??lines[1])-Number(lines[1])+1)} 行`:short(chip.label)
+}
+const commands=[['new','新建会话'],['history','搜索历史会话'],['model','选择模型'],['effort','调整思考强度'],['plan','进入计划模式'],['agent','手动确认修改'],['edits','接受编辑'],['permissions','工具与权限'],['compact','压缩上下文'],['fork','创建会话分支'],['btw','临时提问，不写入会话'],['copy','复制最后一条回复'],['export','导出 Markdown'],['bookmarks','查看书签'],['find','搜索此会话'],['changes','查看更改'],['undo','撤销上次编辑'],['tasks','任务列表与后台进程'],['memory','项目记忆与规则'],['agents','助手与子任务'],['hooks','项目 Hooks'],['skills','技能与命令'],['mcp','MCP、插件与技能'],['focus','切换精简视图'],['status','当前账号与积分'],['usage','查看用量明细'],['login','切换账号'],['logout','退出登录'],['account','账户与积分'],['settings','聊天设置']]
+const effortHints:Record<Effort,string>={default:'使用模型的默认设置',none:'不启用额外推理',minimal:'适合简单补全与格式调整',low:'优先响应速度，适合简单问题',medium:'平衡速度与推理，适合日常开发',high:'适合复杂调试和多文件修改',xhigh:'适合深度分析，可能消耗更多积分',max:'模型支持的最高强度，耗时可能更长'}
+const descriptions={ask:'当前工作区或模型无法使用工具',plan:'读取和分析代码，先审阅方案',agent:'逐项确认修改和命令',edits:'自动应用普通文件编辑，命令仍需确认'}
+function App(){
+ const [mention,setMention]=useState<ReturnType<typeof mentionAt>>()
+ const insertedCaret=useRef<number>(),fileRequest=useRef(0),attaching=useRef(new Set<string>())
+ const [rewind,showRewind]=useState<Row>()
+ const [s,set]=useState<PublicState>(),[draft,update]=useState(''),[menu,popup]=useState(''),[screen,open]=useState(''),[q,search]=useState(''),[items,results]=useState<Summary[]>([]),[files,matches]=useState<string[]>([]),[archived,archive]=useState(false),[idx,highlight]=useState(0),[toast,say]=useState(''),[away,scrollAway]=useState(false),[historyVersion,refreshHistory]=useState(0),[hasMore,moreHistory]=useState(false)
+ const current=useRef(''),state=useRef<PublicState>(),input=useRef<HTMLTextAreaElement>(null),body=useRef<HTMLDivElement>(null),stick=useRef(true),composing=useRef(false),timer=useRef<number>(),submitted=useRef(''),historyRequest=useRef(0)
+ const send=(type:string,data:Record<string,unknown>={})=>vscode.postMessage({type,session:current.current,...data})
+ const notify=(text:string)=>{say(text);clearTimeout(timer.current);timer.current=window.setTimeout(()=>say(''),3200)}
+ const change=(text:string)=>{update(text);drafts[current.current]=text;vscode.setState({id:current.current,drafts})}
+ const insert=(reference:string,at?:{start:number;end:number})=>{
+    const t=input.current,text=drafts[current.current]??''
+    const value=insertReference(text,reference,at?.start??t?.selectionStart??text.length,at?.end??t?.selectionEnd??text.length)
+    change(value.text);popup('');setMention(undefined);fileRequest.current++;insertedCaret.current=value.caret
+ }
+ useLayoutEffect(()=>{
+   const t=input.current,caret=insertedCaret.current
+   if(t&&caret!=null){insertedCaret.current=undefined;t.focus();t.setSelectionRange(caret,caret)}
+ },[draft,menu,screen])
+ const focus=()=>requestAnimationFrame(()=>input.current?.focus())
+ const resetHistory=()=>{historyRequest.current++;results([]);moreHistory(false)}
+ const page=(name='')=>{historyRequest.current++;if(name==='history'){results(state.current?.recent??[]);moreHistory(false)}popup('');open(name);search('');archive(false);if(current.current)send('screen',{name});if(!name)focus()}
+ const anchor=useRef('')
+ const locate=(id:string)=>{
+    anchor.current=id
+    if(!id){bottom();return}
+    stick.current=false
+    requestAnimationFrame(()=>{const el=document.getElementById('entry-'+id);if(!el)return;el.scrollIntoView({block:'center'});el.focus({preventScroll:true})})
+ }
+ const shortcut=(action:string)=>{
+   if(action==='previousPrompt'||action==='nextPrompt'){
+     const from=document.activeElement?.closest('[id^="entry-"]')?.id.slice(6)??anchor.current
+     send('prompt',{direction:action==='previousPrompt'?-1:1,id:from});return
+   }
+   if(action==='lastMessage'){
+     if(state.current?.pending||state.current?.plan){document.querySelector<HTMLElement>('.approval .decision,.approval textarea,.plan-review button')?.focus();return}
+     if(state.current?.later){send('latest');return}
+     const rows=state.current?.rows,entry=rows?.findLast(r=>r.text||r.role!=='assistant');if(entry)locate(entry.id);else focus();return
+   }
+   if(action==='focusView')send('focus')
+ }
+ const bottom=()=>{anchor.current='';stick.current=true;scrollAway(false);requestAnimationFrame(()=>{if(body.current)body.current.scrollTop=body.current.scrollHeight})}
+ useEffect(()=>{
+  const receive=(e:MessageEvent)=>{const m=e.data
+   if(m.type==='state'){
+    const v=m.state as PublicState;const changed=current.current!==v.session.id
+    if(changed){if(state.current&&state.current.scope!==v.scope)for(const k of Object.keys(drafts))delete drafts[k];attaching.current.clear();fileRequest.current++;setMention(undefined);matches([]);current.current=v.session.id;change(drafts[v.session.id]??'');page('');showRewind(undefined);bottom();submitted.current=''}
+    if(state.current?.pending?.id!==v.pending?.id||state.current?.plan?.id!==v.plan?.id){if(v.pending||v.plan){showRewind(undefined);popup('');open('');send('screen',{name:''});bottom()}else focus()}
+    if(v.profile&&v.auth?.stage==='signedIn'&&['waiting','opening','exchanging'].includes(state.current?.auth?.stage||''))page('')
+    state.current=v;set(v)
+   }else if(m.type==='accepted'&&m.session===current.current){if(submitted.current===drafts[current.current])change('');submitted.current='';popup('');focus();bottom()}
+   else if(m.type==='notify'){submitted.current='';notify(m.text)}
+   else if(m.type==='locate'&&m.session===current.current)locate(m.id)
+   else if(m.type==='shortcut')shortcut(m.action)
+   else if(m.type==='refreshHistory')refreshHistory(n=>n+1)
+   else if(m.type==='history'&&m.session===current.current&&m.request===historyRequest.current){results(prev=>m.offset?[...prev,...m.items]:m.items);moreHistory(m.more)}
+   else if(m.type==='files'&&m.session===current.current&&m.request===fileRequest.current){matches(m.items);highlight(0)}
+   else if(m.type==='reference'&&m.session===current.current){insert(m.reference)}
+   else if(m.type==='attached'&&m.session===current.current){attaching.current.delete(m.reference);if(!hasReference(drafts[current.current]??'',m.reference)&&m.id)send('remove',{id:m.id})}
+   else if(m.type==='attachFailed'&&m.session===current.current){attaching.current.delete(m.reference);change(dropReference(drafts[current.current]??'',m.reference))}
+   else if(m.type==='draft'&&(!m.session||m.session===current.current)){change(m.text);focus()}
+   else if(m.type==='screen')page(m.name)
+   else if(m.type==='focus'){page('');focus()}
+   else if(m.type==='snippet'&&m.session===current.current){change((drafts[current.current]||'')+m.text);focus()}
+  }
+  const focused=()=>send('focused',{value:document.hasFocus()})
+  window.addEventListener('focus',focused);window.addEventListener('blur',focused)
+  window.addEventListener('message',receive);send('ready',{id:saved.id});focused();return()=>{window.removeEventListener('message',receive);window.removeEventListener('focus',focused);window.removeEventListener('blur',focused)}
+ },[])
+ useEffect(()=>{if((!screen||screen==='history')&&stick.current)bottom()},[s?.stream,s?.rows.length,s?.phase,screen])
+ useEffect(()=>{const t=input.current;if(t){t.style.height='auto';t.style.height=Math.min(180,Math.max(48,t.scrollHeight))+'px'}},[draft,screen,s?.pending?.id,s?.plan?.id])
+ useEffect(()=>{if(screen==='history'){const timer=setTimeout(()=>send('history',{query:q,archived,request:++historyRequest.current}),100);return()=>clearTimeout(timer)}},[screen,q,archived,historyVersion])
+ useLayoutEffect(()=>{
+  const key=(e:KeyboardEvent)=>{
+   if(e.defaultPrevented||e.isComposing||e.keyCode===229||composing.current)return
+   const v=state.current,cmd=e.metaKey||e.ctrlKey
+   if(cmd&&e.key==='Escape'&&v?.profile){e.preventDefault();send(e.shiftKey?'newTab':'editorFocus');return}
+   if(e.key==='Escape'){
+     e.preventDefault()
+     if(v?.auth?.stage==='waiting'){send('cancelLogin',{attempt:v.auth.attempt});return}
+     if(rewind)showRewind(undefined);else if(menu){popup('');focus()}else if(screen)page('');else if(v?.pending)return;else if(v&&v.phase!=='idle'&&v.escapeStopsGeneration!==false)send('stop');else focus();return
+   }
+   if(!v?.profile||!cmd)return
+   if(e.altKey&&['ArrowUp','ArrowDown'].includes(e.key)){e.preventDefault();shortcut(e.key==='ArrowUp'?'previousPrompt':'nextPrompt')}
+   else if(e.ctrlKey&&e.altKey&&e.key.toLowerCase()==='f'){e.preventDefault();shortcut('focusView')}
+   else if(e.key.toLowerCase()==='f'&&!e.altKey){e.preventDefault();page('find')}
+   else if(e.key.toLowerCase()==='n'&&!e.shiftKey&&v.enableNewConversationShortcut){e.preventDefault();send('new')}
+  }
+  window.addEventListener('keydown',key);return()=>window.removeEventListener('keydown',key)
+ },[menu,screen,rewind])
+ useEffect(()=>{if(mention&&menu==='files'){const request=fileRequest.current;const timer=setTimeout(()=>send('files',{query:mention.query,request}),85);return()=>clearTimeout(timer)}},[mention,menu])
+ if(!s)return <div class="boot"><LoaderCircle class="spin"/>正在连接编辑器…</div>
+ const feedback=toast&&<div role="status" class="toast">{toast}</div>
+ const signing=!!s.auth&&['waiting','opening','exchanging','signingOut','restoring'].includes(s.auth.stage)
+ if(!s.profile||signing||screen==='login'||screen==='logout')return <div class="app">{s.profile&&!signing&&screen==='logout'?<SignOut s={s} page={page} send={send}/>:<SignIn key={s.auth?.attempt??s.auth?.stage} s={s} page={page} send={send}/>}{feedback}</div>
+ const model=s.models.find(m=>modelKey(m)===s.session.model),busy=s.phase!=='idle',isEmpty=!s.rows.length&&!s.stream&&!busy
+ const toggle=(key:string)=>{if(screen==='history'){open('');send('screen',{name:''})}popup(menu===key?'':key);highlight(0);if(key!=='model'||menu===key)focus()}
+ const pick=(id:string)=>{send('load',{id});page('')}
+ const cmd=(name:string)=>{popup('');if(['model','commands','attach','mode','effort'].includes(name)){toggle(name);return}
+   if(name==='status'){page('account');return}if(name==='login'||name==='logout'){page(name);return}
+   if(['memory','agents','skills','hooks'].includes(name)){page('project');return}
+   if(['plan','agent','edits'].includes(name))send('mode',{mode:name});else if(['history','find','bookmarks','changes','tasks','account','mcp','permissions','settings'].includes(name))page(name);else if(name==='btw'){change('/btw ');focus()}else send(name)
+ }
+ const findMention=(v:string,caret:number)=>{
+   fileRequest.current++;matches([]);highlight(0)
+   const token=mentionAt(v,caret);setMention(token)
+   popup(/^\/[^\s/]*$/u.test(v)?'commands':token?'files':'')
+ }
+ const typed=(t:HTMLTextAreaElement)=>{
+   const v=t.value;change(v);findMention(v,t.selectionStart)
+   for(const a of s.attachments)if(a.reference&&hasReference(draft,a.reference)&&!hasReference(v,a.reference))send('remove',{id:a.id})
+ }
+ const choices=menu==='commands'?[...commands,...(s.project?.commands??[]).map(d=>[d.name,d.description]),...s.skillNames.map(n=>[n,s.project?.skills.find(d=>d.name===n)?.description||'使用工作区技能'])].filter(([n],i,rows)=>i===rows.findIndex(x=>x[0]===n)).filter(([n,t])=>!draft.startsWith('/')||n.toLowerCase().includes(draft.slice(1).toLowerCase())||t.includes(draft.slice(1))):menu==='files'?files.map(f=>[f,'']):[]
+ const choose=(n:string)=>{if(menu==='files'){
+   if(!mention)return
+   const reference=referenceName(n);insert(reference,mention);attaching.current.add(reference);send('attach',{kind:'mention',path:n})
+ }else{if(draft.startsWith('/'))change('');if(s.project?.commands.some(d=>d.name===n)&&!commands.some(x=>x[0]===n)){change('/'+n+' ');popup('')}else if(s.skillNames.includes(n)&&!commands.some(x=>x[0]===n)){send('attach',{kind:'skill',path:n});popup('')}else cmd(n)}focus()}
+ const submit=()=>{if(composing.current)return
+   if(['files','commands'].includes(menu)&&choices[idx]){choose(choices[idx][0]);return}
+   if(attaching.current.size){notify('正在添加引用，请稍后发送');return}
+   if(!draft.trim()&&!s.attachments.length)return
+   if(!model){toggle('model');return}
+   if(!s.profile){page('account');return}
+   if(submitted.current&&submitted.current===draft)return
+   if(s.later)send('latest')
+   submitted.current=draft;send('send',{text:draft,auto:s.automatic?.id});popup('');bottom()
+ }
+ const image=(file:File)=>{if(!/^image\/(png|jpeg|gif|webp)$/.test(file.type)||file.size>5900000){notify('请选择 6 MB 以内的 PNG、JPEG、GIF 或 WebP');return}const reader=new FileReader();reader.onload=()=>send('image',{label:file.name,body:reader.result});reader.readAsDataURL(file)}
+ const subpage=screen&&screen!=='history'
+ const header=<header><div class="panel-tools"><span>KinoWeft</span><span class="spacer"/><Icon label="历史会话" active={screen==='history'} onClick={()=>page(screen==='history'?'':'history')}><History/></Icon><Icon label="新建会话" onClick={()=>{page();send('new')}}><Plus/></Icon><Icon label="在编辑器中打开" onClick={()=>send('tab')}><PanelTopOpen/></Icon><Icon label="关闭聊天" onClick={()=>send('closeView')}><X/></Icon></div><div class="session-heading">{subpage?<Icon label="返回聊天" onClick={()=>page()}><ArrowLeft/></Icon>:null}<strong title={s.session.title}>{subpage?({settings:'聊天设置',account:'账户与用量',find:'搜索此会话',bookmarks:'书签',changes:'文件更改',tasks:'任务与进程',project:'项目记忆与助手',permissions:'工具与权限',mcp:'MCP、插件与技能'} as Record<string,string>)[screen]:s.session.title||'新会话'}</strong><span class="spacer"/>
+ {s.estimated>0&&model&&s.estimated/model.context>=.5&&<button title={`上下文约 ${s.estimated} / ${model.context} tokens，点击压缩`} class="usage" onClick={()=>send('compact')}><i style={{'--used':Math.min(100,s.estimated/model.context*100)+'%'}}/>{Math.min(100,Math.round(s.estimated/model.context*100))}%</button>}
+ {!subpage&&<Icon label="更多操作" onClick={()=>toggle('more')}><Ellipsis/></Icon>}{!subpage&&<Icon label="查看书签" onClick={()=>page('bookmarks')}><Bookmark/></Icon>}</div></header>
+ const welcome=<Start s={s} page={page} send={send} toggle={toggle}/>
+ const row=(r:Row,i:number)=><Message key={r.id} r={r} s={s} send={send} rewind={()=>showRewind(r)} last={i===s.rows.length-1}/>
+ const content=<div ref={body} class="transcript" tabIndex={0} aria-label="会话内容" onScroll={e=>{const el=e.currentTarget;stick.current=el.scrollTop+el.clientHeight>el.scrollHeight-60;scrollAway(!stick.current)}} onClick={()=>popup('')}><div class={'column'+(isEmpty?' centered':'')}>
+   {isEmpty?welcome:<>{(s.earlier??s.total>s.rows.length)&&<button class="link" onClick={()=>send('earlier')}>查看更早的消息</button>}{s.rows.map(row)}{s.later&&<button class="link" onClick={()=>send('later')}>查看后续消息</button>}</>}
+   {!s.later&&s.stream&&<article class="message assistant"><Markdown body={s.stream} send={send}/></article>}
+   {s.sideAnswer&&<article class="aside"><small>临时回答 · 不写入历史</small><Markdown body={s.sideAnswer} send={send}/></article>}
+   {busy&&s.phase!=='approval'&&<Activity s={s}/>}
+ </div></div>
+ const history=screen==='history'&&<HistoryMenu s={s} page={page} send={send} query={q} onQuery={v=>{resetHistory();search(v)}} items={items} archived={archived} onArchive={v=>{resetHistory();archive(v)}} hasMore={hasMore} more={()=>send('history',{query:q,archived,offset:items.length,request:++historyRequest.current})}/>
+ const settings=<section class="settings"><h3>模型</h3><button class="line" onClick={()=>send('refresh')}><RefreshCw/>刷新模型列表</button><div class="line"><Terminal/><span>本地 KinoWeft CLI<small>{s.cliReady===false?'未安装，请检查当前平台的扩展包':s.cliReady?s.trusted?'已就绪，工具调用时启动':'已安装，等待信任工作区':'网页预览不执行本地工具'}</small></span></div><h3>编辑器上下文</h3><button class="line" onClick={()=>page('project')}><BookOpen/>项目记忆、助手与 Hooks</button>{(['attachSelection','attachOpenFile'] as const).map(k=><label class="line">{k==='attachSelection'?'自动附加选区':'附带当前文件路径'}<span class="spacer"/><input type="checkbox" checked={s[k]} onChange={()=>send('setting',{key:k,value:!s[k]})}/></label>)}<h3>键盘快捷键</h3>{(['useCtrlEnterToSend','escapeStopsGeneration','enableNewConversationShortcut'] as const).map(k=><label class="line">{{useCtrlEnterToSend:'按 Ctrl / ⌘ + Enter 发送',escapeStopsGeneration:'按 Esc 停止生成',enableNewConversationShortcut:'按 Ctrl / ⌘ + N 新建会话'}[k]}<span class="spacer"/><input type="checkbox" checked={s[k]??k==='escapeStopsGeneration'} onChange={e=>send('setting',{key:k,value:e.currentTarget.checked})}/></label>)}<button class="line" onClick={()=>page('permissions')}><ShieldCheck/>工具与权限</button><button class="line" onClick={()=>page('mcp')}><Layers/>MCP、插件与技能</button><button class="line" onClick={()=>page('account')}><UserRound/>账户与积分</button></section>
+ const secondary=<main class="secondary"><div class="column">{screen==='settings'?settings:screen==='find'||screen==='bookmarks'?<Find key={screen} session={s.session.id} bookmarks={screen==='bookmarks'} send={send} back={()=>page()}/>:screen==='changes'?<>{!s.changes.length&&<p>还没有文件更改。</p>}{s.changes.map(c=><section class="card"><div class="line"><FileText/><strong>{c.path}</strong><small class="plus">+{c.added}</small><small class="minus">−{c.removed}</small></div><div class="inline"><button onClick={()=>send('diff',{id:c.id})}>查看差异</button><button onClick={()=>send('openFile',{id:c.id})}>打开文件</button>{c.state!=='reverted'?<button onClick={()=>{page();send('undo',{id:c.id})}}>撤销</button>:<small>已撤销</small>}</div></section>)}</>:screen==='account'?<Account s={s} send={send} page={page}/>:screen==='tasks'?<Tasks s={s} send={send} page={page}/>:screen==='project'?<Project key={s.scope} s={s} send={send} page={page}/>:screen==='permissions'?<section class="settings"><p>{s.trusted?'当前工作区已受信任。':'请在编辑器中信任本机工作区，再使用工具。'}</p>{(['agent','edits','plan'] as Mode[]).map(mode=><button class="line" onClick={()=>{send('mode',{mode});page()}}><span>{modes[mode]}<small>{descriptions[mode]}</small></span>{s.session.mode===mode&&<Check/>}</button>)}{s.cliReady===false&&<p class="warning">当前平台的 CLI 未安装。</p>}{s.readApproved&&<button class="line" onClick={()=>send('revoke')}>撤销本会话的读取权限</button>}</section>:<section class="settings"><h3>外部工具</h3><p>每次使用都需要确认。工具按工作区配置，采用 stdio 连接 MCP 服务。</p>{s.toolNames.map(n=><div class="line"><Terminal/>{n}</div>)}<button class="line" onClick={()=>send('toolsConfig')}><Settings2/>编辑工具配置</button><h3>工作区技能</h3>{s.skillNames.map(n=><button class="line" onClick={()=>{send('attach',{kind:'skill',path:n});page()}}><Sparkles/>{n}</button>)}{!s.skillNames.length&&<p>可在 .agents/skills 下添加技能。</p>}<button class="line" onClick={()=>send('refresh')}>重新扫描</button></section>}</div></main>
+ const menuItem=(label:string,icon:ComponentChildren,fn:()=>void,sub?:string,active=false)=><button class={'line'+(active?' selected':'')} onClick={()=>{popup('');fn()}}>{icon}<span>{label}{sub&&<small>{sub}</small>}</span>{active&&<Check/>}</button>
+ const levels=supportedEfforts(model)
+ const pop=menu&&<div key="popup" class={'popup '+(menu==='more'?'top':menu)} role="menu" aria-label={menu==='commands'?'命令与技能':menu==='effort'?'思考强度':menu==='model'?'选择模型':undefined}>{
+   menu==='more'?<>{menuItem('搜索此会话',<Search/>,()=>page('find'))}{menuItem('书签',<Bookmark/>,()=>page('bookmarks'))}{menuItem('文件更改',<FileText/>,()=>page('changes'))}{menuItem('任务与进程',<Terminal/>,()=>page('tasks'))}{menuItem('项目记忆与助手',<BookOpen/>,()=>page('project'))}{menuItem('会话操作',<Ellipsis/>,()=>send('manage',{id:s.session.id}))}{menuItem('导出 Markdown',<ArrowUpRight/>,()=>send('export'))}{menuItem('账户与积分',<UserRound/>,()=>page('account'))}{menuItem('设置',<Settings2/>,()=>page('settings'))}</>:
+   menu==='model'?<ModelMenu s={s} send={send} close={()=>{popup('');focus()}} effort={()=>toggle('effort')}/>:
+   menu==='effort'?<><div class="menu-title">思考强度<span class="spacer"/>{model?.name}</div>{levels.map(level=>menuItem(effortLabels[level],<Gauge/>,()=>send('effort',{effort:level}),effortHints[level],s.effort===level))}{levels.length===1&&<p>后台尚未为此模型开启可选的思考强度。</p>}</>:
+   menu==='mode'?<>{(['agent','edits','plan'] as Mode[]).map(m=>menuItem(modes[m],m==='ask'?<MessageSquare/>:m==='plan'?<Lightbulb/>:m==='agent'?<Sparkles/>:<ShieldCheck/>,()=>send('mode',{mode:m}),descriptions[m],m===s.session.mode))}{menuItem('工具与权限',<Settings2/>,()=>page('permissions'))}</>:
+   menu==='attach'?<>{([['file','选择文件或图片',<Paperclip/>],['current','当前文件或选区',<FileText/>],['folder','文件夹目录',<FolderOpen/>],['tabs','打开的标签页',<PanelRight/>],['diagnostics','问题与诊断',<FileSearch/>],['terminal','终端输出',<Terminal/>]] as const).map(([kind,label,icon])=>menuItem(label,icon,()=>send('attach',{kind})))}</>:
+   <><div class="menu-title">{menu==='files'?'添加工作区文件':'命令与技能'}<span class="spacer"/><small>↑ ↓ 选择 · ↵ 确认</small></div>{choices.map(([n,title],i)=><button key={n} class={'choice'+(idx===i?' selected':'')} role="menuitem" id={'choice-'+i} title={menu==='files'?n:`/${n}  ${title}`} onMouseMove={()=>{if(idx!==i)highlight(i)}} onMouseDown={e=>e.preventDefault()} onClick={()=>choose(n)}>{menu==='files'?<><FileText/><span>{n}</span></>:<><code>{'/'+n}</code><small>{title}</small></>}{idx===i&&<CornerDownLeft/>}</button>)}{!choices.length&&<p>没有匹配项</p>}</>
+ }</div>
+ const approval=s.pending&&<ApprovalBox key={s.pending.id} request={s.pending} send={send} active={!menu&&!screen&&!rewind}/>
+ const footer=<footer><div class="column bottom">{menu!=='more'&&pop}
+ {(away||s.later)&&<button class="jump" aria-label="跳到最新消息" onClick={()=>s.later?send('latest'):bottom()}><ArrowDown/></button>}
+ <div key="strips" class="context-strips">
+ {!s.trusted&&<button class="strip" onClick={()=>send('openWorkspace')}><FolderOpen/><span>{s.workspace?'信任此工作区以使用工具':'打开文件夹以使用工具'}</span><ChevronRight/></button>}
+ {s.trusted&&model&&!model.tools&&<button class="strip" onClick={()=>toggle('model')}><span>此模型不支持工具，切换模型</span><ChevronRight/></button>}
+ {s.session.parent&&<button class="strip" onClick={()=>pick(s.session.parent!)}><GitBranch/>返回上级会话<ChevronRight/></button>}
+ {(s.jobs.some(j=>j.state==='running')||!!s.todos?.some(t=>t.status!=='completed'))&&<button class="strip" onClick={()=>page('tasks')}><Terminal/><span>{s.jobs.some(j=>j.pending)?'子任务等待审批':s.todos?.find(t=>t.status==='in_progress')?.content||`${s.jobs.filter(j=>j.state==='running').length} 个运行中的任务`}</span>{s.todos?.length?<small>{s.todos.filter(t=>t.status==='completed').length}/{s.todos.length}</small>:null}<ChevronRight/></button>}
+ {!!(s.rules?.length||s.usingMemory||s.hookEnabled)&&<button class="strip" onClick={()=>page('project')}><BookOpen/>{[s.usingMemory?'项目记忆':'',s.rules?.length?`${s.rules.length} 条规则`:'',s.hookEnabled?'Hooks':''].filter(Boolean).join(' · ')}<ChevronRight/></button>}
+ {s.changes.some(c=>c.state!=='reverted')&&<button class="strip" onClick={()=>page('changes')}><FileText/>{s.changes.filter(c=>c.state!=='reverted').length} 处文件更改<ChevronRight/></button>}
+ {!!s.queue.length&&<Queue s={s} send={send} key={s.session.id}/>}
+ </div>{approval}{s.plan&&!s.pending&&<PlanReview key={s.plan.id} s={s} send={send} toggle={toggle}/>}
+ {(s.error||s.notice)&&<div class={'strip '+(s.error?'warning':'')}><span>{s.error||s.notice}</span><Icon label="关闭提示" onClick={()=>send('dismiss')}><X/></Icon></div>}
+ {!s.pending&&!s.plan&&<div key="composer" class={'composer'+(s.automatic?' has-context':'')} onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();for(const file of e.dataTransfer?.files??[])image(file)}}>
+ {s.attachments.length>0&&<div class="chips">{s.attachments.map(a=><span class="attachment" key={a.id}>
+  <button title={a.label} aria-label={'预览 '+a.label} onClick={()=>send('openAttachment',{id:a.id})}>{a.preview?<img src={a.preview}/>:<FileText/>}<span>{short(a.label)}</span></button>
+  <button aria-label={'移除附件 '+a.label} onClick={()=>{if(a.reference)change(dropReference(draft,a.reference));send('remove',{id:a.id});focus()}}><X/></button>
+ </span>)}</div>}
+ <textarea autoFocus aria-activedescendant={choices[idx]?'choice-'+idx:undefined} onFocus={()=>{if(screen==='history')page()}} ref={input} placeholder={busy?'继续输入，发送后排队…':s.session.mode==='plan'?'描述你想实现的功能…':s.session.mode==='ask'?'问问 KinoWeft…':'描述要完成的任务…'} rows={2} value={draft} aria-label="聊天输入框" onCompositionStart={()=>{composing.current=true}} onCompositionEnd={()=>{composing.current=false}} onInput={e=>typed(e.currentTarget)} onClick={e=>{if(menu==='files'||draft.includes('@'))findMention(draft,e.currentTarget.selectionStart)}} onKeyUp={e=>{if(['ArrowLeft','ArrowRight','Home','End'].includes(e.key)&&!e.isComposing)findMention(draft,e.currentTarget.selectionStart)}} onPaste={e=>{const images=[...(e.clipboardData?.files??[])].filter(f=>f.type.startsWith('image/'));if(images.length){e.preventDefault();images.forEach(image)}}} onKeyDown={e=>{if(e.isComposing||composing.current||e.keyCode===229)return;if(choices.length&&['ArrowUp','ArrowDown','Tab'].includes(e.key)){e.preventDefault();if(e.key==='Tab')choose(choices[idx][0]);else{highlight((idx+(e.key==='ArrowUp'?-1:1)+choices.length)%choices.length);requestAnimationFrame(()=>document.querySelector('.popup .selected')?.scrollIntoView({block:'nearest'}))}}else if(e.key==='Enter'&&!e.shiftKey&&(choices.length||!s.useCtrlEnterToSend||e.ctrlKey||e.metaKey)){e.preventDefault();submit()}else if(e.shiftKey&&e.key==='Tab'){e.preventDefault();const order=['agent','edits','plan'];send('mode',{mode:order[(order.indexOf(s.session.mode)+1)%order.length]})}}}/>
+ <div class="controls">
+ <div class="compose-left"><Icon label="添加上下文" onClick={()=>toggle('attach')}><Plus/></Icon><Icon label="命令菜单" onClick={()=>toggle('commands')}><SquareSlash/></Icon>
+ <button class="model-picker" onClick={()=>toggle('model')} title={model?.name||'选择模型'}><span>{model?.name||(s.loading?'连接中…':'选择模型')}</span></button>
+ {model&&<button class="effort-picker" aria-label={`思考强度 · ${effortLabels[s.effort]}`} title={'思考强度 · '+effortHints[s.effort]} onClick={()=>toggle('effort')}>{effortLabels[s.effort]}<ChevronDown/></button>}</div>
+ {s.automatic&&<button class="auto-file" aria-label={'移除 '+s.automatic.label} title={s.automatic.label+' · 移除'} onClick={()=>send('remove',{id:s.automatic?.id})}><FileText/><span>{selectionLabel(s.automatic)}</span><X/></button>}
+ <div class="compose-right"><button class="mode-picker" onClick={()=>toggle('mode')} title={descriptions[s.session.mode]}>{s.session.mode==='ask'?<MessageSquare/>:s.session.mode==='plan'?<BookOpen/>:s.session.mode==='edits'?<ShieldCheck/>:<Sparkles/>}{modes[s.session.mode]}</button>
+ {busy&&!draft.trim()&&!s.attachments.length&&<button class="send stop" aria-label="停止生成" onClick={()=>send('stop')}><Square/></button>}{(!busy||draft.trim()||s.attachments.length>0)&&<button class="send" aria-label={busy?'加入队列':'发送消息'} disabled={!draft.trim()&&!s.attachments.length} onClick={submit}>{busy?<Clock3/>:<ArrowUp/>}</button>}</div>
+ </div></div>}
+ </div></footer>
+ return <div class="app" onClick={e=>{const el=e.target as Element;if(!el.closest('button,.popup,textarea'))popup('');if(screen==='history'&&!el.closest('header,.history-pane,button'))page()}}>{header}{history}{menu==='more'&&pop}{subpage?secondary:<>{content}{footer}</>}{rewind&&<Rewind s={s} message={rewind} send={send} close={()=>showRewind(undefined)}/>}{feedback}</div>
+}
+render(<App/>,document.getElementById('app')!)

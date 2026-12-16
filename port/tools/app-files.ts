@@ -33,7 +33,7 @@ export async function buildProduct() {
 // Returns the .pnpm entries copied (entry id -> source folder), for rebuildNativeModule.
 // On win32 the packages are real folders in a hoisted node_modules (copyHoisted): a zip and an Inno Setup installer
 // keep no symbolic links.
-export async function copyAppFiles(app: string, extensionsDir: string, platform: string, arch: string) {
+export async function copyAppFiles(app: string, extensionsDir: string, platform: string, arch: string, cli?: string) {
 	cpSync(join(vscodeSrc, 'package.json'), join(app, 'package.json'));
 	cpSync(join(root, 'out-exthost/bootstrap-exthost.js'), join(app, 'out-exthost/bootstrap-exthost.js'));
 	// The upstream files the workbench reads at runtime (accessibility_signals.rs, terminal_host.rs, webview_panels.rs, update_title_bar.rs).
@@ -124,7 +124,21 @@ export async function copyAppFiles(app: string, extensionsDir: string, platform:
 	}
 	// The Open VSX ones ship their bundled node_modules.
 	for (const extension of portBuiltins(`${platform}-${arch}`)) {
-		cpSync(extension, join(app, 'extensions', basename(extension)), { recursive: true, filter: source => !/\.(ts|map)$/.test(source) });
+		const bundledChat = basename(extension) === 'kinoweft-chat';
+		cpSync(extension, join(app, 'extensions', basename(extension)), {
+			recursive: true,
+			filter: source => {
+				const file = relative(extension, source);
+				if (!file) return true;
+				if (bundledChat) return /^(?:(?:dist|media)(?:[/\\]|$)|(?:package\.json|LICENSE\.txt|README\.md)$)/.test(file) && !file.endsWith('.map');
+				return !/\.(ts|map)$/.test(source);
+			},
+		});
+		if (bundledChat && cli) {
+			const bin = join(app, 'extensions', 'kinoweft-chat', 'bin', `${platform}-${arch}`);
+			mkdirSync(bin, { recursive: true });
+			cpSync(cli, join(bin, platform === 'win32' ? 'kinoweft-cli.exe' : 'kinoweft-cli'));
+		}
 	}
 	for (const patch of new Bun.Glob('port/patches/extensions-*.patch').scanSync(root)) {
 		await Bun.$`patch -s -p1 -d ${app} -i ${join(root, patch)}`;

@@ -79,7 +79,6 @@ pub(crate) mod extension_bisect;
 pub(crate) mod extension_management;
 pub(crate) mod extension_host_restart;
 mod user_data_profile;
-mod kino_chat;
 mod profiles_editor_view;
 mod icon_label;
 mod icon_select_box;
@@ -338,7 +337,6 @@ const ACTIVITY_ITEM_GROUP: &str = "activity-item";
 const TITLE_BAR_TOOLBARS: [&str; 3] = [COMMAND_CENTER, update_title_bar::TOOLBAR, TITLE_ACTIONS];
 
 pub struct Workbench {
-    kino: Box<kino_chat::Chat>,
     pub theme: Theme,
     /// The contributed color themes the theme picker offers.
     pub color_themes: Vec<ColorThemeEntry>,
@@ -819,7 +817,6 @@ impl Workbench {
     pub fn new(theme: Theme, app_root: PathBuf, workspace: Option<Workspace>, languages: Languages, settings: Arc<Mutex<Settings>>, host: HostSync, cx: &mut Context<Self>) -> Self {
         let accessibility = accessibility::AccessibilityState::new(&app_root, cx);
         let mut workbench = Workbench {
-            kino: Box::new(kino_chat::Chat::new(cx)),
             theme,
             color_themes: Vec::new(),
             extensions: Vec::new(),
@@ -1099,7 +1096,6 @@ impl Workbench {
         workbench.register_editor_status_commands();
         workbench.register_status_bar_focus_commands();
         workbench.register_title_bar_actions();
-        workbench.register_kino_chat();
         workbench.register_explorer_actions();
         workbench.register_explorer_keyboard_commands();
         workbench.register_explorer_find_commands();
@@ -1619,11 +1615,20 @@ impl Workbench {
             }
         }
         actions.extend(editor_action_items);
-        if !auxiliary {
+        // The built-in extension owns the view, including all input, history and tools.
+        // Its focus command exists only while the extension contributes this view.
+        if !auxiliary && self.commands.get("kinoweft.chat.focus").is_some() {
             let command = "kinoweft.toggleChat";
-            let action = self.icon("comment-discussion", 24., 16., foreground).id(command).role(gpui::Role::Button).cursor_pointer()
-                .on_click(cx.listener(move |workbench, _, window, cx| drop(workbench.execute_command(command, Vec::new(), window, cx))))
-                .child(self.action_hover("KinoWeft Chat", command, HoverOptions::instant()));
+            let action = self.icon("comment-discussion", 24., 16., foreground)
+                .id(command)
+                .debug_selector(move || command.to_owned())
+                .role(gpui::Role::Button)
+                .aria_label("KinoWeft AI Chat")
+                .cursor_pointer()
+                .on_click(cx.listener(move |workbench, _, window, cx| {
+                    drop(workbench.execute_command("kinoweft.chat.focus", Vec::new(), window, cx));
+                }))
+                .child(self.action_hover("KinoWeft AI Chat", command, HoverOptions::instant()));
             actions.push(title_item(actions_bar, command, action, cx));
         }
         if !auxiliary && layout_control_enabled {

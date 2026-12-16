@@ -14,7 +14,11 @@ fn gateway_is_an_origin_and_only_loopback_allows_plain_http() {
     ] {
         assert!(Gateway::new(bad).is_err());
     }
-    for good in ["https://example.com", "http://127.0.0.1:9000", "http://[::1]:3000/"] {
+    for good in [
+        "https://example.com",
+        "http://127.0.0.1:9000",
+        "http://[::1]:3000/",
+    ] {
         assert!(Gateway::new(good).is_ok());
     }
 }
@@ -32,7 +36,8 @@ fn interrupted_or_misrouted_streams_cannot_become_successful_turns() {
     ] {
         assert!(decode(data.as_bytes(), "r", "m", |_| Ok(())).is_err());
     }
-    let message = "data: {\"type\":\"error\",\"code\":\"insufficient_points\",\"message\":\"no\"}\n";
+    let message =
+        "data: {\"type\":\"error\",\"code\":\"insufficient_points\",\"message\":\"no\"}\n";
     assert!(
         decode(message.as_bytes(), "r", "m", |_| Ok(()))
             .unwrap_err()
@@ -43,7 +48,11 @@ fn interrupted_or_misrouted_streams_cannot_become_successful_turns() {
 
 fn send_callback(port: u16, path: &str) -> String {
     let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
-    write!(stream, "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n").unwrap();
+    write!(
+        stream,
+        "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n"
+    )
+    .unwrap();
     let mut result = String::new();
     stream.read_to_string(&mut result).unwrap();
     result
@@ -57,7 +66,9 @@ struct Input {
 }
 
 fn read_http(stream: &mut TcpStream) -> Input {
-    stream.set_read_timeout(Some(Duration::from_secs(4))).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(4)))
+        .unwrap();
     let mut r = BufReader::new(stream);
     let mut line = String::new();
     r.read_line(&mut line).unwrap();
@@ -74,9 +85,20 @@ fn read_http(stream: &mut TcpStream) -> Input {
         let (k, v) = line.split_once(':').unwrap();
         headers.insert(k.to_ascii_lowercase(), v.trim().to_owned());
     }
-    let mut raw = vec![0; headers.get("content-length").and_then(|v| v.parse().ok()).unwrap_or(0)];
+    let mut raw = vec![
+        0;
+        headers
+            .get("content-length")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0)
+    ];
     r.read_exact(&mut raw).unwrap();
-    Input { method, path, headers, raw }
+    Input {
+        method,
+        path,
+        headers,
+        raw,
+    }
 }
 
 fn check_signature(input: &Input, key: &[u8], token: &str) {
@@ -115,8 +137,16 @@ fn loopback_pkce_exchange_signed_stream_cancel_restore_rotation_and_logout() {
         let port = params["port"].parse().unwrap();
         let key = B64.decode(params["device"].as_bytes()).unwrap();
         assert_eq!(key.len(), 65);
-        assert!(send_callback(port, "/callback?code=ignore&state=wrong").contains("400 Bad Request"));
-        assert!(send_callback(port, &format!("/callback?code=one&state={}", params["state"])).contains("200 OK"));
+        assert!(
+            send_callback(port, "/callback?code=ignore&state=wrong").contains("400 Bad Request")
+        );
+        assert!(
+            send_callback(
+                port,
+                &format!("/callback?code=one&state={}", params["state"])
+            )
+            .contains("200 OK")
+        );
         for endpoint in [
             "/auth/device/exchange",
             CHAT_PATH,
@@ -133,7 +163,10 @@ fn loopback_pkce_exchange_signed_stream_cancel_restore_rotation_and_logout() {
             let response = match endpoint {
                 "/auth/device/exchange" => {
                     assert_eq!(body["code"], "one");
-                    assert_eq!(hash(body["verifier"].as_str().unwrap()), params["challenge"]);
+                    assert_eq!(
+                        hash(body["verifier"].as_str().unwrap()),
+                        params["challenge"]
+                    );
                     json!({"access_token":"a","refresh_token":"r","expires_in":600}).to_string()
                 }
                 CHAT_PATH => {
@@ -160,7 +193,8 @@ fn loopback_pkce_exchange_signed_stream_cancel_restore_rotation_and_logout() {
                 "/auth/device/refresh" => {
                     check_signature(&input, &key, "r");
                     assert_eq!(body["refresh_token"], "r");
-                    json!({"access_token":"next","refresh_token":"rotated","expires_in":600}).to_string()
+                    json!({"access_token":"next","refresh_token":"rotated","expires_in":600})
+                        .to_string()
                 }
                 "/api/v1/me" => {
                     check_signature(&input, &key, "next");
@@ -181,7 +215,11 @@ fn loopback_pkce_exchange_signed_stream_cancel_restore_rotation_and_logout() {
         }
     });
     let client = gateway
-        .sign_in(|url| tx.send(url).unwrap(), &AtomicBool::new(false), save.clone())
+        .sign_in(
+            |url| tx.send(url).unwrap(),
+            &AtomicBool::new(false),
+            save.clone(),
+        )
         .unwrap();
     let req = Request {
         version: 1,
@@ -190,7 +228,10 @@ fn loopback_pkce_exchange_signed_stream_cancel_restore_rotation_and_logout() {
         messages: &[Message::text("user", "你好")],
         tools: &[],
         max_output_tokens: 1024,
+        effort: None,
+        max_points: Some(0.5),
     };
+    assert_eq!(serde_json::to_value(&req).unwrap()["max_points"], 0.5);
     let mut events = vec![];
     client
         .chat(&req, |e| {
@@ -225,7 +266,12 @@ fn approved_edit_continues_with_fresh_request_then_rolls_back_from_sqlite() {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let gateway = Gateway::new(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
     let document = EcdsaKeyPair::generate_pkcs8(&ALGO, &SystemRandom::new()).unwrap();
-    let client = Client::new(gateway, device(document.as_ref()).unwrap(), B64.encode(document), Arc::new(|_| {}));
+    let client = Client::new(
+        gateway,
+        device(document.as_ref()).unwrap(),
+        B64.encode(document),
+        Arc::new(|_| {}),
+    );
     client
         .set_tokens(Tokens {
             access_token: "test".into(),
@@ -274,6 +320,10 @@ fn approved_edit_continues_with_fresh_request_then_rolls_back_from_sqlite() {
     };
     let mut session = Thread::new("mock", Mode::Agent);
     let turn = Turn {
+        policy: &Default::default(),
+        max_steps: 12,
+        max_points: None,
+        effort: None,
         client: &client,
         history: &history,
         agent: Some(&agent),
@@ -309,7 +359,12 @@ fn local_integrations_require_approval_and_exchange_stdio_json() {
     };
     let gateway = Gateway::new("http://127.0.0.1:1").unwrap();
     let doc = EcdsaKeyPair::generate_pkcs8(&ALGO, &SystemRandom::new()).unwrap();
-    let client = Client::new(gateway, device(doc.as_ref()).unwrap(), B64.encode(doc), Arc::new(|_| {}));
+    let client = Client::new(
+        gateway,
+        device(doc.as_ref()).unwrap(),
+        B64.encode(doc),
+        Arc::new(|_| {}),
+    );
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let history = History::new(root, "test", "workspace");
@@ -317,8 +372,7 @@ fn local_integrations_require_approval_and_exchange_stdio_json() {
     std::fs::create_dir_all(root.join(".agents/skills/demo")).unwrap();
     std::fs::write(root.join(".agents/skills/demo/SKILL.md"), "test skill").unwrap();
     std::fs::create_dir_all(root.join(".kinoweft")).unwrap();
-    let script =
-        r#"read init; echo '{"jsonrpc":"2.0","id":1,"result":{}}'; read ready; read call; echo '{"jsonrpc":"2.0","id":2,"result":{"ok":true}}'"#;
+    let script = r#"read init; echo '{"jsonrpc":"2.0","id":1,"result":{}}'; read ready; read call; echo '{"jsonrpc":"2.0","id":2,"result":{"ok":true}}'"#;
     std::fs::write(
         root.join(".kinoweft/tools.json"),
         json!({"mcp":{"demo":{"program":"sh","args":["-c",script]}},"plugin":{"demo":{"program":"printf","args":["%s"]}}}).to_string(),
@@ -326,6 +380,10 @@ fn local_integrations_require_approval_and_exchange_stdio_json() {
     .unwrap();
     let allow = AtomicBool::new(false);
     let turn = Turn {
+        policy: &Default::default(),
+        max_steps: 12,
+        max_points: None,
+        effort: None,
         client: &client,
         history: &history,
         agent: Some(&agent),
@@ -339,8 +397,16 @@ fn local_integrations_require_approval_and_exchange_stdio_json() {
     };
     for (name, args, expected) in [
         ("skill", json!({"name":"demo"}), "test skill"),
-        ("plugin", json!({"server":"demo","input":{"sample":true}}), "sample"),
-        ("mcp", json!({"server":"demo","tool":"test","input":{}}), "\"ok\":true"),
+        (
+            "plugin",
+            json!({"server":"demo","input":{"sample":true}}),
+            "sample",
+        ),
+        (
+            "mcp",
+            json!({"server":"demo","tool":"test","input":{}}),
+            "\"ok\":true",
+        ),
     ] {
         let request = Call {
             id: "1".into(),
@@ -353,4 +419,64 @@ fn local_integrations_require_approval_and_exchange_stdio_json() {
         allow.store(true, Ordering::Release);
         assert!(turn.tool(&request, "session").unwrap().contains(expected));
     }
+}
+
+#[test]
+fn rejected_browser_callback_returns_promptly_only_for_bound_state() {
+    let gateway = Gateway::new("https://example.com").unwrap();
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let timeout = cancelled.clone();
+    let browser = thread::spawn(move || {
+        let login = Url::parse(&rx.recv().unwrap()).unwrap();
+        let params: HashMap<_, _> = login.query_pairs().collect();
+        let port = params["port"].parse().unwrap();
+        for bad in [
+            "error=access_denied&state=wrong".to_string(),
+            format!("state={}&error=access_denied&code=bad", params["state"]),
+            format!(
+                "state={}&state={}&error=access_denied",
+                params["state"], params["state"]
+            ),
+        ] {
+            assert!(send_callback(port, &format!("/callback?{bad}")).contains("400 Bad Request"));
+        }
+        let reply = send_callback(
+            port,
+            &format!("/callback?error=access_denied&state={}", params["state"]),
+        );
+        timeout.store(true, Ordering::Release);
+        assert!(reply.contains("200 OK"));
+    });
+    let result = gateway.sign_in(
+        |url| tx.send(url).unwrap(),
+        &cancelled,
+        Arc::new(|_| panic!("rejected authorization must not mutate the device")),
+    );
+    browser.join().unwrap();
+    assert!(result.err().unwrap().to_string().contains("已取消"));
+}
+
+#[test]
+fn manual_sign_in_url_has_no_callback_or_verifier_and_rejects_invalid_codes() {
+    let gateway = Gateway::new("https://example.com").unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let result = gateway.sign_in_with_code(
+        |automatic, manual| {
+            let a = Url::parse(&automatic).unwrap();
+            let m = Url::parse(&manual).unwrap();
+            let params: HashMap<_, _> = m.query_pairs().collect();
+            let normal: HashMap<_, _> = a.query_pairs().collect();
+            assert!(!params.contains_key("port") && !params.contains_key("verifier"));
+            assert_eq!(params["flow"], "manual");
+            for key in ["device", "state", "challenge"] {
+                assert_eq!(params[key], normal[key])
+            }
+            tx.send("wrong".into()).unwrap();
+        },
+        Some(&rx),
+        &AtomicBool::new(false),
+        Arc::new(|_| panic!("must not persist")),
+    );
+    assert!(result.err().unwrap().to_string().contains("授权码格式"));
 }

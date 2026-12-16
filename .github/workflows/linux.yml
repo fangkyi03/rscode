@@ -80,7 +80,7 @@ jobs:
           sudo mkswap /swapfile2
           sudo swapon /swapfile2
       # package-linux strips the debug info, so the release profile's is not built.
-      - run: cargo build --release -p app --locked
+      - run: cargo build --release -p app -p kinoweft_ai --locked
         working-directory: native
         env:
           CARGO_PROFILE_RELEASE_DEBUG: 'false'

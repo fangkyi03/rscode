@@ -30,17 +30,47 @@ impl WorkspacePolicy {
         let root = root.into();
         let root = fs::canonicalize(root).context("工作区路径无效")?;
         ensure!(root.is_dir(), "工作区不是文件夹");
-        Ok(Self { root, allow_network: false })
+        Ok(Self {
+            root,
+            allow_network: false,
+        })
     }
     pub fn contains(&self, path: &Path) -> Result<PathBuf> {
-        let candidate = if path.is_absolute() { path.to_path_buf() } else { self.root.join(path) };
+        ensure!(
+            !path
+                .components()
+                .any(|part| matches!(part, std::path::Component::ParentDir)),
+            "不能使用上级目录"
+        );
+        let candidate = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            self.root.join(path)
+        };
         let normalized = normalize(&candidate);
         ensure!(normalized.starts_with(&self.root), "路径超出当前工作区");
-        for ancestor in normalized.ancestors().take_while(|p| p.starts_with(&self.root)) {
+        let relative = normalized.strip_prefix(&self.root)?;
+        ensure!(
+            !relative
+                .components()
+                .any(|part| excluded(&part.as_os_str().to_string_lossy())),
+            "已排除敏感文件或生成目录"
+        );
+        for ancestor in normalized
+            .ancestors()
+            .take_while(|p| p.starts_with(&self.root))
+        {
             match fs::symlink_metadata(ancestor) {
                 Ok(m) => {
-                    ensure!(!m.file_type().is_symlink() && (m.is_dir() || m.is_file()), "不支持符号链接或特殊文件");
-                    ensure!(ancestor.canonicalize()?.starts_with(&self.root), "路径超出当前工作区");
+                    ensure!(
+                        !m.file_type().is_symlink() && (m.is_dir() || m.is_file()),
+                        "不支持符号链接或特殊文件"
+                    );
+                    let resolved = ancestor.canonicalize()?;
+                    ensure!(
+                        resolved == ancestor && resolved.starts_with(&self.root),
+                        "路径含链接或大小写不符"
+                    );
                     #[cfg(unix)]
                     {
                         use std::os::unix::fs::MetadataExt;
@@ -90,7 +120,7 @@ pub struct Patch {
     pub reason: String,
     pub edits: Vec<Edit>,
     #[serde(default)]
-    modes: Vec<Option<u32>>,
+    pub(crate) modes: Vec<Option<u32>>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -132,21 +162,53 @@ impl Agent {
         }
     }
     fn id(&self, prefix: &str) -> String {
-        format!("{prefix}-{}", self.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+        format!(
+            "{prefix}-{}",
+            self.next_id
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        )
     }
 
     pub fn read(&self, path: impl AsRef<Path>) -> Result<String> {
+        let bytes = self.bytes(path, MAX_READ)?;
+        ensure!(!bytes.contains(&0), "不支持二进制文件");
+        String::from_utf8(bytes).context("文件不是 UTF-8 文本")
+    }
+    pub(crate) fn bytes(&self, path: impl AsRef<Path>, limit: usize) -> Result<Vec<u8>> {
         let path = self.policy.contains(path.as_ref())?;
         let mut bytes = Vec::new();
-        fs::File::open(&path)?.take(MAX_READ as u64 + 1).read_to_end(&mut bytes)?;
-        ensure!(bytes.len() <= MAX_READ, "文件超过 2 MB，请使用分段读取");
-        String::from_utf8(bytes).context("文件不是 UTF-8 文本")
+        let mut opts = fs::OpenOptions::new();
+        opts.read(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.custom_flags(
+                rustix::fs::OFlags::NOFOLLOW.bits() as i32
+                    | rustix::fs::OFlags::NONBLOCK.bits() as i32,
+            );
+        }
+        let file = opts.open(&path)?;
+        let metadata = file.metadata()?;
+        ensure!(metadata.is_file(), "仅支持普通文件");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            ensure!(metadata.nlink() == 1, "不支持硬链接");
+        }
+        file.take(limit as u64 + 1).read_to_end(&mut bytes)?;
+        ensure!(bytes.len() <= limit, "文件超出读取上限");
+        Ok(bytes)
     }
 
     pub fn list(&self, path: impl AsRef<Path>, depth: usize) -> Result<Vec<PathBuf>> {
         self.list_cancellable(path, depth, &Default::default())
     }
-    pub(crate) fn list_cancellable(&self, path: impl AsRef<Path>, depth: usize, cancel: &std::sync::atomic::AtomicBool) -> Result<Vec<PathBuf>> {
+    pub(crate) fn list_cancellable(
+        &self,
+        path: impl AsRef<Path>,
+        depth: usize,
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> Result<Vec<PathBuf>> {
         let root = self.policy.contains(path.as_ref())?;
         ensure!(depth <= 12, "目录深度过大");
         let mut result = vec![];
@@ -164,10 +226,17 @@ impl Agent {
             entries.sort_by_key(|e| e.file_name());
             for entry in entries {
                 let path = entry.path();
-                if entry.file_type()?.is_symlink() || (entry.file_type()?.is_dir() && generated(&path)) {
+                if entry.file_type()?.is_symlink()
+                    || generated(&path)
+                    || self.policy.contains(&path).is_err()
+                {
                     continue;
                 }
-                result.push(path.strip_prefix(&self.policy.root).unwrap_or(&path).to_owned());
+                result.push(
+                    path.strip_prefix(&self.policy.root)
+                        .unwrap_or(&path)
+                        .to_owned(),
+                );
                 if entry.file_type()?.is_dir() {
                     stack.push((path, level + 1));
                 }
@@ -177,7 +246,11 @@ impl Agent {
         Ok(result)
     }
 
-    pub fn search(&self, query: &str, path: impl AsRef<Path>) -> Result<Vec<(PathBuf, usize, String)>> {
+    pub fn search(
+        &self,
+        query: &str,
+        path: impl AsRef<Path>,
+    ) -> Result<Vec<(PathBuf, usize, String)>> {
         self.search_cancellable(query, path, &Default::default())
     }
     pub(crate) fn search_cancellable(
@@ -190,10 +263,17 @@ impl Agent {
         let root = self.policy.contains(path.as_ref())?;
         let mut results = Vec::new();
         let mut pending = vec![root];
+        let mut visited = 0;
+        let mut bytes = 0;
         while let Some(dir) = pending.pop() {
             for entry in fs::read_dir(self.policy.contains(&dir)?)? {
                 ensure!(!cancel.load(std::sync::atomic::Ordering::Acquire), "已停止");
                 let entry = entry?;
+                visited += 1;
+                ensure!(
+                    visited <= 25_000 && bytes <= 64 * 1024 * 1024,
+                    "搜索范围过大，请缩小目录"
+                );
                 let path = entry.path();
                 let kind = entry.file_type()?;
                 if kind.is_symlink() {
@@ -206,13 +286,16 @@ impl Agent {
                     continue;
                 }
                 let Ok(text) = self.read(&path) else { continue };
+                bytes += text.len();
                 if text.len() > MAX_READ {
                     continue;
                 }
                 for (line, content) in text.lines().enumerate() {
                     if content.contains(query) {
                         results.push((
-                            path.strip_prefix(&self.policy.root).unwrap_or(&path).to_owned(),
+                            path.strip_prefix(&self.policy.root)
+                                .unwrap_or(&path)
+                                .to_owned(),
                             line + 1,
                             content.chars().take(512).collect(),
                         ));
@@ -231,29 +314,50 @@ impl Agent {
             let path = self.policy.contains(&edit.path)?;
             ensure!(paths.insert(path.clone()), "同一个文件只能有一个编辑");
             match (&edit.kind, &edit.before, &edit.after) {
-                (EditKind::Create, None, Some(after)) => ensure!(after.len() <= MAX_READ, "新文件过大"),
-                (EditKind::Delete, Some(before), None) => ensure!(before.len() <= MAX_READ, "删除文件过大"),
-                (EditKind::Replace, Some(before), Some(after)) => ensure!(before.len() <= MAX_READ && after.len() <= MAX_READ, "编辑过大"),
+                (EditKind::Create, None, Some(after)) => {
+                    ensure!(after.len() <= MAX_READ, "新文件过大")
+                }
+                (EditKind::Delete, Some(before), None) => {
+                    ensure!(before.len() <= MAX_READ, "删除文件过大")
+                }
+                (EditKind::Replace, Some(before), Some(after)) => ensure!(
+                    before.len() <= MAX_READ && after.len() <= MAX_READ,
+                    "编辑过大"
+                ),
                 _ => bail!("编辑载荷不完整"),
             }
             let actual = self.snapshot(&path)?;
-            ensure!(actual == edit.before, "{} 在生成 diff 后已发生变化", path.display());
+            ensure!(
+                actual == edit.before,
+                "{} 在生成 diff 后已发生变化",
+                path.display()
+            );
         }
         let patch = Patch {
             id: self.id("edit"),
             reason: reason.into(),
-            modes: edits.iter().map(|edit| self.mode(&edit.path)).collect::<Result<_>>()?,
+            modes: edits
+                .iter()
+                .map(|edit| self.mode(&edit.path))
+                .collect::<Result<_>>()?,
             edits,
         };
-        ensure!(serde_json::to_vec(&patch)?.len() <= MAX_PATCH, "编辑提案过大");
+        ensure!(
+            serde_json::to_vec(&patch)?.len() <= MAX_PATCH,
+            "编辑提案过大"
+        );
         Ok(patch)
     }
 
     pub fn snapshot(&self, path: &Path) -> Result<Option<String>> {
         let path = self.policy.contains(path)?;
-        if path.try_exists()? { Ok(Some(self.read(path)?)) } else { Ok(None) }
+        if path.try_exists()? {
+            Ok(Some(self.read(path)?))
+        } else {
+            Ok(None)
+        }
     }
-    fn mode(&self, path: &Path) -> Result<Option<u32>> {
+    pub(crate) fn mode(&self, path: &Path) -> Result<Option<u32>> {
         let path = self.policy.contains(path)?;
         #[cfg(unix)]
         {
@@ -299,14 +403,18 @@ impl Agent {
             self.policy.contains(parent)?;
             let mut file = tempfile::NamedTempFile::new_in(parent)?;
             file.write_all(text.as_bytes())?;
+            file.as_file().sync_all()?;
+            ensure!(&self.snapshot(&path)? == expected, "文件已变化，已停止");
             if expected.is_some() {
-                file.as_file().set_permissions(fs::metadata(&path)?.permissions())?;
+                file.as_file()
+                    .set_permissions(fs::metadata(&path)?.permissions())?;
                 file.persist(path)?;
             } else {
                 #[cfg(unix)]
                 if let Some(mode) = mode {
                     use std::os::unix::fs::PermissionsExt;
-                    file.as_file().set_permissions(fs::Permissions::from_mode(mode & 0o777))?;
+                    file.as_file()
+                        .set_permissions(fs::Permissions::from_mode(mode & 0o777))?;
                 }
                 file.persist_noclobber(path)?;
             }
@@ -316,12 +424,16 @@ impl Agent {
         Ok(())
     }
     fn change(&self, patch: &Patch, reverse: bool) -> Result<()> {
-        ensure!(self.matches_patch(patch, reverse)?, "文件内容或权限已变化，已停止");
+        ensure!(
+            self.matches_patch(patch, reverse)?,
+            "文件内容或权限已变化，已停止"
+        );
         let mode = |i: usize| patch.modes.get(i).copied().flatten();
         for (i, e) in patch.edits.iter().enumerate() {
             if let Err(err) = self.write(e, reverse, mode(i)) {
                 for (j, old) in patch.edits[..i].iter().enumerate().rev() {
-                    self.write(old, !reverse, mode(j)).context("部分文件未能恢复")?;
+                    self.write(old, !reverse, mode(j))
+                        .context("部分文件未能恢复")?;
                 }
                 return Err(err);
             }
@@ -343,16 +455,31 @@ impl Agent {
         self.change(&checkpoint.patch, true)
     }
 
-    pub fn propose_command(&self, program: impl Into<String>, args: Vec<String>, reason: impl Into<String>) -> Result<CommandProposal> {
+    pub fn propose_command(
+        &self,
+        program: impl Into<String>,
+        args: Vec<String>,
+        reason: impl Into<String>,
+    ) -> Result<CommandProposal> {
         let program = program.into();
         ensure!(
-            !program.is_empty() && !program.contains('/') && !program.contains('\\') && !program.contains('\0'),
-            "只能运行 PATH 中的命令"
+            !program.trim().is_empty()
+                && !program.chars().any(char::is_control)
+                && program.len() <= 1024
+                && (Path::new(&program).is_absolute() || !program.contains(['/', '\\'])),
+            "请选择 PATH 中的命令或绝对路径"
         );
-        ensure!(args.len() <= 128 && args.iter().all(|arg| arg.len() <= 16_384), "命令参数无效");
+        ensure!(
+            args.len() <= 128
+                && args
+                    .iter()
+                    .all(|arg| arg.len() <= 65_536 && !arg.contains('\0')),
+            "命令参数无效"
+        );
         ensure!(
             ![
-                "sudo", "su", "doas", "curl", "wget", "ssh", "scp", "git", "security", "openssl", "nc", "netcat"
+                "sudo", "su", "doas", "curl", "wget", "ssh", "scp", "git", "security", "openssl",
+                "nc", "netcat"
             ]
             .contains(&program.as_str())
                 || (program == "git" && git_read_only(&args))
@@ -368,8 +495,18 @@ impl Agent {
         })
     }
 
-    pub fn run(&self, proposal: &CommandProposal, approved: bool, timeout: Duration) -> Result<CommandResult> {
-        self.run_cancellable(proposal, approved, timeout, &std::sync::atomic::AtomicBool::new(false))
+    pub fn run(
+        &self,
+        proposal: &CommandProposal,
+        approved: bool,
+        timeout: Duration,
+    ) -> Result<CommandResult> {
+        self.run_cancellable(
+            proposal,
+            approved,
+            timeout,
+            &std::sync::atomic::AtomicBool::new(false),
+        )
     }
     pub fn run_cancellable(
         &self,
@@ -379,11 +516,16 @@ impl Agent {
         cancel: &std::sync::atomic::AtomicBool,
     ) -> Result<CommandResult> {
         ensure!(approved, "命令需要审批");
-        ensure!(proposal.cwd == self.policy.root, "命令工作目录不在当前工作区");
+        ensure!(
+            proposal.cwd == self.policy.root,
+            "命令工作目录不在当前工作区"
+        );
         self.propose_command(&proposal.program, proposal.args.clone(), &proposal.reason)?;
         ensure!(!cancel.load(std::sync::atomic::Ordering::Acquire), "已停止");
         let mut command = self.command(proposal);
-        let mut child = command.spawn().with_context(|| format!("无法启动 {}", proposal.program))?;
+        let mut child = command
+            .spawn()
+            .with_context(|| format!("无法启动 {}", proposal.program))?;
         let stdout = drain(child.stdout.take().unwrap());
         let stderr = drain(child.stderr.take().unwrap());
         let started = std::time::Instant::now();
@@ -397,7 +539,10 @@ impl Agent {
             std::thread::sleep(Duration::from_millis(15));
         }
         let status = child.wait()?.code();
-        let collect = |r: std::sync::mpsc::Receiver<String>| r.recv_timeout(Duration::from_millis(100)).unwrap_or_default();
+        let collect = |r: std::sync::mpsc::Receiver<String>| {
+            r.recv_timeout(Duration::from_millis(100))
+                .unwrap_or_default()
+        };
         Ok(CommandResult {
             id: proposal.id.clone(),
             status,
@@ -431,8 +576,34 @@ impl Agent {
             .stderr(Stdio::piped())
             .env_clear()
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-            .env("HOME", &self.policy.root)
+            .env(
+                "HOME",
+                std::env::var_os("HOME")
+                    .unwrap_or_else(|| self.policy.root.clone().into_os_string()),
+            )
             .env("LANG", "C.UTF-8");
+        for key in [
+            "USER",
+            "SHELL",
+            "TEMP",
+            "TMP",
+            "TMPDIR",
+            "USERPROFILE",
+            "SystemRoot",
+            "WINDIR",
+            "PATHEXT",
+            "APPDATA",
+            "LOCALAPPDATA",
+        ] {
+            if let Some(v) = std::env::var_os(key) {
+                cmd.env(key, v);
+            }
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x08000000);
+        }
         #[cfg(unix)]
         {
             use std::os::unix::process::CommandExt;
@@ -443,34 +614,79 @@ impl Agent {
 }
 
 fn generated(path: &Path) -> bool {
-    matches!(
-        path.file_name().and_then(|s| s.to_str()),
-        Some(".git" | "node_modules" | "target" | "dist" | "build" | ".next" | ".cache" | "__pycache__" | ".venv" | "coverage")
-    )
+    path.file_name()
+        .is_none_or(|s| excluded(&s.to_string_lossy()))
+}
+fn excluded(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    name.chars().any(char::is_control)
+        || name.contains([':', '\\'])
+        || name.ends_with([' ', '.'])
+        || matches!(
+            name.as_str(),
+            ".git"
+                | ".hg"
+                | ".svn"
+                | "node_modules"
+                | ".pnpm"
+                | "target"
+                | "dist"
+                | "build"
+                | ".next"
+                | ".cache"
+                | "__pycache__"
+                | ".venv"
+                | "coverage"
+                | ".idea"
+                | "vendor"
+                | ".ds_store"
+                | ".env"
+                | ".netrc"
+                | ".npmrc"
+                | ".pypirc"
+                | ".ssh"
+                | ".aws"
+                | ".gnupg"
+                | ".docker"
+                | ".kube"
+                | ".dev.vars"
+                | "credentials"
+                | "credentials.json"
+                | ".wrangler"
+                | ".kinoweft-cli"
+        )
+        || [".env.", ".dev.vars.", "id_rsa", "id_ed25519", "id_ecdsa"]
+            .iter()
+            .any(|s| name.starts_with(s))
+        || [".p12", ".pfx", ".key", ".pem", ".jks", ".keystore"]
+            .iter()
+            .any(|s| name.ends_with(s))
 }
 fn git_read_only(args: &[String]) -> bool {
-    matches!(args.first().map(String::as_str), Some("status" | "diff" | "log"))
-        && args[1..].iter().all(|arg| {
-            matches!(
-                arg.as_str(),
-                "--short"
-                    | "-s"
-                    | "--branch"
-                    | "-b"
-                    | "--porcelain"
-                    | "--cached"
-                    | "--staged"
-                    | "--stat"
-                    | "--name-only"
-                    | "--name-status"
-                    | "--oneline"
-                    | "--no-color"
-                    | "--decorate"
-                    | "HEAD"
-                    | "--"
-                    | "-n"
-            ) || arg.trim_start_matches('-').parse::<u16>().is_ok()
-        })
+    matches!(
+        args.first().map(String::as_str),
+        Some("status" | "diff" | "log")
+    ) && args[1..].iter().all(|arg| {
+        matches!(
+            arg.as_str(),
+            "--short"
+                | "-s"
+                | "--branch"
+                | "-b"
+                | "--porcelain"
+                | "--cached"
+                | "--staged"
+                | "--stat"
+                | "--name-only"
+                | "--name-status"
+                | "--oneline"
+                | "--no-color"
+                | "--decorate"
+                | "HEAD"
+                | "--"
+                | "-n"
+        ) || arg.trim_start_matches('-').parse::<u16>().is_ok()
+    })
 }
 
 pub(crate) fn terminate(child: &mut std::process::Child) {
@@ -485,7 +701,10 @@ fn drain(mut stream: impl Read + Send + 'static) -> std::sync::mpsc::Receiver<St
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let mut buf = Vec::new();
-        let _ = stream.by_ref().take(MAX_OUTPUT as u64).read_to_end(&mut buf);
+        let _ = stream
+            .by_ref()
+            .take(MAX_OUTPUT as u64)
+            .read_to_end(&mut buf);
         let _ = std::io::copy(&mut stream, &mut std::io::sink());
         let _ = tx.send(String::from_utf8_lossy(&buf).into_owned());
     });
@@ -527,7 +746,9 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let agent = Agent::new(WorkspacePolicy::ask(temp.path()).unwrap());
         assert!(agent.propose_command("curl", vec![], "net").is_err());
-        let p = agent.propose_command("printf", vec!["$OPENAI_API_KEY".into()], "test").unwrap();
+        let p = agent
+            .propose_command("printf", vec!["$OPENAI_API_KEY".into()], "test")
+            .unwrap();
         let out = agent.run(&p, true, Duration::from_secs(2)).unwrap();
         assert_eq!(out.stdout, "$OPENAI_API_KEY");
     }
@@ -541,10 +762,16 @@ mod tests {
         std::os::unix::fs::symlink(outside.path(), t.path().join("link")).unwrap();
         assert!(a.snapshot(Path::new("link/new")).is_err());
         assert!(a.snapshot(Path::new("../new")).is_err());
-        let p = a.propose_command("sleep", vec!["20".into()], "test").unwrap();
+        let p = a
+            .propose_command("sleep", vec!["20".into()], "test")
+            .unwrap();
         assert!(a.run(&p, false, Duration::ZERO).is_err());
         let start = std::time::Instant::now();
-        assert!(a.run(&p, true, Duration::from_millis(50)).unwrap().timed_out);
+        assert!(
+            a.run(&p, true, Duration::from_millis(50))
+                .unwrap()
+                .timed_out
+        );
         assert!(start.elapsed() < Duration::from_secs(2));
     }
 }

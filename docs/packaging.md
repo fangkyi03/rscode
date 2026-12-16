@@ -36,6 +36,8 @@ The binary finds the app folder by its position: `app/src/product.rs::BUNDLED_AP
 
 **Invariant:** a new file the app reads at run time is added to `copyAppFiles`. A checkout run reads it from `upstream/`, so every test passes and only the packaged app fails. `port/tools/app-smoke` starts the package from outside the checkout to catch this.
 
+**Invariant:** `port/tools/build-chat.ts::buildChatRelease` installs the locked extension dependencies, checks TypeScript, builds the webview JavaScript and CSS, then builds the production CLI before any platform packager copies the extension. The CSS comes from `port/extensions/kinoweft-chat/webview/style.css`, copied by `port/extensions/kinoweft-chat/build.mjs`. A development CLI can use the same Cargo target directory, so the package build must run after development builds.
+
 **Invariant:** every native binary in a package has the package's arch. `port/tools/package-app` rebuilds a `.node` of another arch with `node-gyp` and then fails on any Mach-O that `lipo -archs` reports as another arch; `port/tools/package-linux` does the same for ELF files. There are no universal builds.
 
 **Trap:** `port/tools/package-app` fails when `out-exthost` is older than `port/tools/build-exthost`, `port/product.json` or a `port/patches/src-*.patch`. It compares with the port's inputs only, so after a change in `upstream/` run `port/tools/build-exthost` yourself.

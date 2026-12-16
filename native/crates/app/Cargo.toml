@@ -12,7 +12,6 @@ path = "src/main.rs"
 workspace = true
 
 [dependencies]
-kinoweft_ai = { path = "../kinoweft_ai" }
 ghostty_vt = { path = "../ghostty_vt" }
 libc = "0.2"
 anyhow.workspace = true

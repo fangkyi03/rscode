@@ -55,13 +55,12 @@ pub enum InputId {
     CommentsFilter,
     DebugConsoleFilter,
     TestingFilter,
-    KinoChat,
     TrustedPath,
     /// One of the custom dialog's inputs (dialog.ts `inputs`).
     Dialog(usize),
 }
 
-const INPUTS: [InputId; 32] = [
+const INPUTS: [InputId; 31] = [
     InputId::QuickInput,
     InputId::Explorer,
     InputId::ExplorerFind,
@@ -92,7 +91,6 @@ const INPUTS: [InputId; 32] = [
     InputId::CommentsFilter,
     InputId::DebugConsoleFilter,
     InputId::TestingFilter,
-    InputId::KinoChat,
     InputId::TrustedPath,
 ];
 
@@ -212,7 +210,6 @@ impl Workbench {
             InputId::NotebookFind => &self.notebook_views.find.find_view,
             InputId::NotebookReplace => &self.notebook_views.find.replace_view,
             InputId::Rename => &self.rename.view,
-            InputId::KinoChat => &self.kino.view,
             InputId::TrustedPath => &self.trust_editor.path_view,
             InputId::Dialog(index) => self.dialog_input(index).map_or(&self.rename.view, |input| &input.view),
         }
@@ -255,7 +252,6 @@ impl Workbench {
             InputId::NotebookFind => &mut self.notebook_views.find.find_view,
             InputId::NotebookReplace => &mut self.notebook_views.find.replace_view,
             InputId::Rename => &mut self.rename.view,
-            InputId::KinoChat => &mut self.kino.view,
             InputId::TrustedPath => &mut self.trust_editor.path_view,
             InputId::Dialog(index) => match self.dialogs.first_mut().and_then(|shown| shown.inputs.get_mut(index)) {
                 Some(input) => &mut input.view,
@@ -298,7 +294,6 @@ impl Workbench {
             InputId::NotebookFind => &self.notebook_views.find.find_focus,
             InputId::NotebookReplace => &self.notebook_views.find.replace_focus,
             InputId::Rename => &self.rename.focus,
-            InputId::KinoChat => &self.kino.focus,
             InputId::TrustedPath => self.trust_editor.path_focus.as_ref().unwrap_or(&self.rename.focus),
             InputId::Dialog(index) => self.dialog_input(index).map_or(&self.rename.focus, |input| &input.focus),
         }
@@ -338,7 +333,6 @@ impl Workbench {
             InputId::NotebookFind => Some(&self.notebook_views.find.find_input),
             InputId::NotebookReplace => Some(&self.notebook_views.find.replace_input),
             InputId::Rename => self.rename.widget.as_ref().map(|widget| &widget.input),
-            InputId::KinoChat => Some(&self.kino.input),
             InputId::TrustedPath => self.trust_editor.edit.as_ref().map(|(_, input)| input),
             InputId::Dialog(index) => self.dialog_input(index).map(|input| &input.input),
         }
@@ -487,7 +481,6 @@ impl Workbench {
                 }
                 Outcome::done()
             }
-            InputId::KinoChat => { edit(&mut self.kino.input); cx.notify(); Outcome::done() }
             InputId::TrustedPath => {
                 self.edit_trusted_path_input(edit, cx);
                 Outcome::done()
@@ -557,11 +550,6 @@ impl Workbench {
     fn input_key_down(&mut self, id: InputId, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
         let modifiers = keystroke.modifiers;
-        if id == InputId::KinoChat && keystroke.key == "enter" && !self.input_composing() {
-            cx.stop_propagation();
-            self.kino_send(cx);
-            return;
-        }
         // findWidget.ts `_onFindInputKeyDown`: Ctrl+Enter no keybinding took inserts a line break.
         if matches!(id, InputId::Find | InputId::Replace) && keystroke.key == "enter" && modifiers == (Modifiers { control: true, ..Modifiers::default() }) {
             cx.stop_propagation();
@@ -772,7 +760,6 @@ impl Workbench {
                 InputId::NotebookFind => "notebook-find-text".into(),
                 InputId::NotebookReplace => "notebook-replace-text".into(),
                 InputId::Rename => "rename-input-text".into(),
-                InputId::KinoChat => "kinoweft-prompt".into(),
                 InputId::TrustedPath => "trusted-path-input-text".into(),
                 InputId::Dialog(index) => ("dialog-input-text", index).into(),
             })
