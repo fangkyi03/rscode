@@ -418,6 +418,7 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
       case 'openWorkspace':await vscode.commands.executeCommand(this.root?'workbench.trust.manage':'workbench.action.files.openFolder');break
       case 'mode':{check(typeof m.mode==='string'&&Object.hasOwn(modes,m.mode),'未知模式');s.mode=m.mode as Mode;if(!r.running&&s.revision)r.save();else r.notify();break}
       case 'effort':{
+        check(m.model===undefined||m.model===s.model,'模型已切换，请重新选择思考强度')
         check(r.model&&effortFor(r.model,m.effort)===m.effort,'该模型不支持所选思考强度')
         s.effort=effortFor(r.model,m.effort)
         if(s.effort!=='max')void this.ctx.globalState.update('effort.'+this.history.scope+'.'+s.model,s.effort)

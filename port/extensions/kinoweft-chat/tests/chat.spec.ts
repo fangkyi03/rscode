@@ -26,7 +26,7 @@ for(const width of [270,320,390,680])test(`two-line command picker, keyboard nav
 })
 test('select effort, filter backend catalog, attach image and queue an immutable draft',async({page})=>{
  await setup(page);await page.getByLabel('思考强度 · 低').click();const picker=page.getByRole('menu',{name:'思考强度'});await expect(picker.locator('button')).toHaveCount(3);await picker.getByRole('button',{name:/^高/}).click();expect((await actions(page,'effort')).at(-1)).toMatchObject({effort:'high'})
- await page.locator('.model-picker').click();await page.getByLabel('搜索模型').fill('catalog-5');await page.getByRole('button',{name:/^模型 5/}).click();expect((await actions(page,'model')).at(-1)).toMatchObject({model:'cloud:catalog-5'})
+ await page.locator('.model-picker').click();await page.getByLabel('搜索模型').fill('catalog-5');await page.getByRole('option',{name:/^模型 5/}).click();expect((await actions(page,'model')).at(-1)).toMatchObject({model:'cloud:catalog-5'})
  const t=page.getByLabel('聊天输入框');await t.evaluate(el=>{const data=new DataTransfer();data.items.add(new File([new Uint8Array([137,80,78,71,13,10,26,10,1])],'image.png',{type:'image/png'}));el.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true}))});await expect.poll(async()=>(await actions(page,'image')).at(-1)?.label).toBe('image.png')
  await state(page,{phase:'thinking',automatic:{id:'sel',label:'hello.ts#1',kind:'selection'}});await t.fill('next');await t.press('Enter');expect((await actions(page,'send')).at(-1)).toMatchObject({text:'next',auto:'sel',session:'s'});await t.press('Escape');expect((await actions(page,'stop')).length).toBe(1)
 })
@@ -265,4 +265,41 @@ test('long prompts expand and collapse and tool results and streaming text share
  await expect(page.locator('.step')).toHaveCount(2);await expect(page.locator('.step.assistant')).toHaveText('正在检查文件')
  expect(await page.locator('#entry-read').evaluate(el=>getComputedStyle(el,'::after').width)).toBe('1px')
  expect((await page.locator('.model-pill').boundingBox())!.y).toBeGreaterThan((await page.locator('.mode-picker').boundingBox())!.y)
+})
+
+test('permission menu cycles and drags only the active model’s effort levels without closing',async({page})=>{
+ await page.setViewportSize({width:270,height:600});await setup(page)
+ const input=page.getByLabel('聊天输入框');await input.fill('保留我的草稿');await page.locator('.mode-picker').click()
+ const menu=page.getByRole('menu',{name:'权限模式'}),slider=menu.getByRole('slider',{name:'思考强度'})
+ await expect(menu).toBeVisible();await expect(slider).toBeInViewport();await expect(slider).toHaveAttribute('aria-valuetext','低')
+ await menu.getByTitle('单击切换思考强度').click();await expect(slider).toHaveAttribute('aria-valuetext','高')
+ await slider.press('Home');await expect(slider).toHaveAttribute('aria-valuetext','自动');await slider.press('ArrowRight')
+ await expect(slider).toHaveAttribute('aria-valuetext','低');const box=(await slider.boundingBox())!
+ await page.mouse.move(box.x+box.width/2,box.y+box.height/2);await page.mouse.down();await page.mouse.move(box.x+box.width-2,box.y+box.height/2,{steps:5});await page.mouse.up()
+ await expect(slider).toHaveAttribute('aria-valuetext','高');expect((await actions(page,'effort')).at(-1)).toMatchObject({effort:'high',model:'cloud:catalog-0'})
+ await slider.press('Shift+Tab');expect((await actions(page,'mode')).at(-1)?.mode).toBe('edits');await expect(menu).toBeVisible()
+ await state(page,{session:{...base.session,mode:'edits',model:'cloud:catalog-1'},effort:'default'});await expect(slider).toHaveCount(0)
+ await page.keyboard.press('Escape');await expect(input).toBeFocused();await expect(input).toHaveValue('保留我的草稿');expect(await actions(page,'send')).toHaveLength(0)
+})
+test('add menu starts a workspace mention at the selection without sending while results load',async({page})=>{
+ await setup(page);const input=page.getByLabel('聊天输入框');await input.fill('检查这里的实现');await input.evaluate((n:HTMLTextAreaElement)=>n.setSelectionRange(2,4))
+ await page.getByLabel('添加上下文',{exact:true}).click();await page.getByRole('button',{name:'引用文件或文件夹'}).click()
+ await expect(input).toBeFocused();await expect(input).toHaveValue('检查 @ 的实现');await input.press('Enter');expect(await actions(page,'send')).toHaveLength(0)
+ await expect.poll(async()=>(await actions(page,'files')).at(-1)?.query).toBe('');const request=(await actions(page,'files')).at(-1)?.request
+ await dispatch(page,{type:'files',session:'s',request,items:['src/my file.ts','src/']});await input.press('Tab')
+ await expect(input).toHaveValue('检查 @"src/my file.ts" 的实现');expect((await actions(page,'attach')).at(-1)).toMatchObject({path:'src/my file.ts',kind:'mention'})
+})
+
+test('model navigation tracks IDs through refresh and never selects a replacement by mistake',async({page})=>{
+ await setup(page);const field=page.getByLabel('聊天输入框');await field.fill('草稿');await page.locator('.model-picker').click()
+ const query=page.getByRole('combobox',{name:'搜索模型'});await query.press('ArrowDown');await expect(query).toHaveAttribute('aria-activedescendant','model-1')
+ await state(page,{models:[...models].reverse()});await expect(query).toHaveAttribute('aria-activedescendant','model-6')
+ await state(page,{models:models.filter(m=>m.id!=='catalog-1')});await expect(page.getByText('该模型已下线，请重新选择。')).toBeVisible()
+ await query.press('Enter');expect(await actions(page,'model')).toHaveLength(0);await query.press('End');await query.press('Enter')
+ expect((await actions(page,'model')).at(-1)?.model).toBe('cloud:catalog-7');await expect(field).toHaveValue('草稿');await expect(field).toBeFocused()
+})
+test('slash model focuses the search and selecting the same model keeps per-turn effort',async({page})=>{
+ await setup(page);const field=page.getByLabel('聊天输入框');await field.fill('/model');await field.press('Enter')
+ const input=page.getByLabel('搜索模型');await expect(input).toBeFocused();await input.press('Enter');await expect(field).toBeFocused()
+ expect(await actions(page,'model')).toHaveLength(0);expect(await actions(page,'send')).toHaveLength(0)
 })
