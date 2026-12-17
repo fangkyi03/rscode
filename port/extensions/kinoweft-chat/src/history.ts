@@ -53,6 +53,7 @@ export class History {
   constructor(folder:string,scope:string){
     mkdirSync(folder,{recursive:true,mode:0o700});this.scope=scope;this.db=new DatabaseSync(join(folder,'chat.sqlite3'))
     this.db.exec(`PRAGMA foreign_keys=ON; PRAGMA busy_timeout=3000; PRAGMA journal_mode=WAL;
+    CREATE TABLE IF NOT EXISTS permission_lists(scope TEXT PRIMARY KEY, rules TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS memory(scope TEXT PRIMARY KEY, body TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS sessions(scope TEXT,id TEXT,title TEXT,updated INTEGER,archived INTEGER,pinned INTEGER,revision INTEGER,meta TEXT,PRIMARY KEY(scope,id));
     CREATE TABLE IF NOT EXISTS session_groups(scope TEXT,name TEXT,position INTEGER,PRIMARY KEY(scope,name));
@@ -87,6 +88,13 @@ export class History {
   editGroup(name:string,value:string,live:Map<string,Session>){
     const next=value.trim();if(name===next)return
     this.updateSessions([],{group:next},live,name)
+  }
+  readPermissionList(key:string):unknown{
+    return JSON.parse(String(this.db.prepare('SELECT rules FROM permission_lists WHERE scope=?').get(key)?.rules??'[]'))
+  }
+  writePermissionList(key:string,items:import('./permissions.ts').PermissionRule[],previous:unknown){
+    const result=this.db.prepare('INSERT INTO permission_lists VALUES(?,?) ON CONFLICT(scope) DO UPDATE SET rules=excluded.rules WHERE permission_lists.rules=?').run(key,JSON.stringify(items),JSON.stringify(previous))
+    check(result.changes===1,'其他窗口已修改权限规则，请刷新后重试')
   }
   memory(){return String(this.db.prepare('SELECT body FROM memory WHERE scope=?').get(this.scope)?.body??'')}
   remember(body:string,previous?:string){

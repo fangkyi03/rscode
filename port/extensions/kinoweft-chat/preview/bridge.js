@@ -98,7 +98,7 @@ import { panels } from './panels.tsx'
     ui.page({ 'output-style': 'style', usage: 'account' }[command] || command)
   })
   const memoryPath = 'kinoweft-project-memory'
-  let snapshot
+  let snapshot, ruleVersion
   function memoryDialog() {
     const rules = state.trusted ? state.project?.rules || [] : []
     const files = rules.map((path) => ({
@@ -314,6 +314,7 @@ import { panels } from './panels.tsx'
     }
   }
   function init() {
+    ruleVersion = undefined
     queued.clear()
     window.kwOlder = state.earlier ? state.rows[0]?.id : undefined
     rewindPreview = undefined
@@ -827,17 +828,32 @@ import { panels } from './panels.tsx'
       }
       case 'get_applied_settings':
         return send({ applied: { model: model(), effort: state.effort } })
-      case 'list_permission_rules': {
-        if (switching) return send({ error: '正在切换会话，请稍后重试' })
-        return send({
-          state: {
-            rules: state.permissionRules.map((rule) => ({ ...rule, source: 'session' })),
-            originalCwd: state.workspaceRoot || state.workspace || '未打开工作区',
-            workspaceDirectories: [],
-            readOnly: true,
-            revokeSession: state.trusted && state.readApproved ? state.session.id : undefined,
-          },
-        })
+      case 'list_permission_rules':
+      case 'add_permission_rules':
+      case 'remove_permission_rule': {
+        const session = state.session.id, list = type === 'list_permission_rules', remove = type === 'remove_permission_rule'
+        if (switching || !channel || m.channelId !== channel) return send({ error: '请在当前会话打开权限规则' })
+        const readonly = !state.trusted || state.session.archived
+        const finish = (error, saved) => {
+          if (error || switching || session !== state.session.id || channel !== m.channelId)
+            return send({ error: error || '会话已切换' })
+          ruleVersion = saved?.version
+          const defaults = (state.permissionRules || []).map(rule => ({ ...rule, source: 'session' }))
+          const custom = (saved?.rules || []).map(rule => ({ ...rule, editability: 'persistent',
+            ...(rule.needsConsent && {description: {prefix: '未在本机确认，执行前仍会询问。添加同一条共享规则可确认。'}}) }))
+          send({ state: {
+            rules: [...custom, ...defaults], originalCwd: state.workspaceRoot || state.workspace || '未打开工作区',
+            workspaceDirectories: [], readOnly: readonly,
+            revokeSession: state.trusted && state.readApproved ? session : undefined,
+          } })
+        }
+        if (list) return readonly ? finish() : perform('permissionList', {}, finish)
+        if (readonly || !ruleVersion || !remove && (!Array.isArray(r.rules) || r.rules.length !== 1))
+          return send({ error: '权限规则已失效，请重新加载' })
+        return perform('permissionChange', {
+          source: remove ? r.source : r.destination, behavior: r.behavior, remove,
+          rule: remove ? r.rule : r.rules[0], version: ruleVersion,
+        }, finish)
       }
       case 'set_permission_mode':
         if (!['default', 'acceptEdits', 'plan'].includes(r.mode)) return send({ isDeclined: true })

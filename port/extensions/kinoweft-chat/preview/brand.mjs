@@ -21,6 +21,14 @@ export function brand(dir) {
   function replace(node, text) {
     edits.push({ start: node.getStart(ast), end: node.end, text })
   }
+  const copy = new Map([
+    ['Saves to .claude/settings.local.json (gitignored)', '仅当前账号与项目，保存在本机'],
+    ['Saves to ~/.claude/settings.json', '当前账号的所有项目，保存在本机'],
+    ['Saves to .claude/settings.json (shared with team)', '共享到 .kinoweft/permissions.json，允许规则需各成员确认'],
+    ['Approved for this session only; not saved in a settings file.', '当前会话的默认规则'],
+    ['The rule is deleted from its settings file and stops applying to this session once Claude Code has re-read its settings.', '删除后，下次工具调用将按其余规则和当前模式执行。'],
+    ['WebFetch','Read(src/**)'],
+  ])
   function visit(node) {
     // Mount host-owned controls beside the model pill and the history button.
     if (ts.isCallExpression(node) && node.expression.getText(ast)==='d') {
@@ -112,7 +120,10 @@ export function brand(dir) {
         )
       }
     }
-    // Session policy is enforced by the host. Do not offer edits to unrelated settings files.
+    // Keep the installed rule dialog but describe the actual KinoWeft storage and tool syntax.
+    if(ts.isStringLiteral(node)) {
+      if (copy.has(node.text) && (node.text !== 'WebFetch' || node.pos>2457000 && node.pos<2460000)) return replace(node, JSON.stringify(copy.get(node.text)))
+    }
     if (ts.isVariableDeclaration(node) && node.initializer?.getText(ast) === 'n!==null&&!n.managedOnly&&!x')
       return replace(node.initializer, 'n!==null&&!n.readOnly&&!n.managedOnly&&!x')
     if (
@@ -121,7 +132,7 @@ export function brand(dir) {
     )
       return replace(
         node,
-        `["当前会话的权限由工作区信任状态和输入框下方的模式决定。",
+        `["规则按拒绝、询问、允许的顺序生效。终端命令独立于文件规则，工作区信任和模式限制始终有效。",
         n?.revokeSession && d("button",{type:"button",className:mn.addRuleButton,children:"撤销自动读取",
           onClick:()=>{window.dispatchEvent(new CustomEvent('kinoweft-revoke-read',{detail:n.revokeSession}));t()}})]`,
       )

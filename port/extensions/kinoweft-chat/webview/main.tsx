@@ -1,3 +1,4 @@
+import { PermissionEditor } from './permissions.tsx'
 import { WalletBar } from './wallet.tsx'
 import { ExternalTools } from './external.tsx'
 import { CommandMenu, ChatHelp } from './command-menu.tsx'
@@ -1225,13 +1226,7 @@ function App() {
               </button>
             ))}
             {s.cliReady === false && <p class="warning">当前平台的 CLI 未安装。</p>}
-            {s.permissionRules?.map(({ rule, behavior }) => (
-              <div class="line">
-                <span>{rule}</span>
-                <span class="spacer" />
-                <small>{{ allow: '允许', ask: '询问', deny: '禁止' }[behavior]}</small>
-              </div>
-            ))}
+            <PermissionEditor key={s.scope+s.session.id} s={s} send={send} />
             <button class="line" onClick={() => page('sandbox')}>
               <ShieldCheck />
               {s.session.blockCommands ? '命令与外部工具已禁用' : '命令与外部工具限制'}

@@ -680,3 +680,25 @@ test('send now passes the queued id and stays disabled during approval',async({p
  expect((await actions(page,'sendQueuedNow')).at(-1)?.id).toBe('later')
  await state(page,{phase:'stopping',queue});await expect(page.getByLabel('立即发送',{exact:true})).toBeDisabled()
 })
+
+test('permissions load, validate, save, and delete in a narrow panel',async({page})=>{
+ await page.setViewportSize({width:312,height:760});await setup(page)
+ const input=page.getByLabel('聊天输入框');await input.fill('/permissions');await input.press('Enter')
+ const respond=async(type:string,result:unknown,error?:string)=>{
+   const m=(await actions(page,type)).at(-1)!
+   await dispatch(page,{type:'panelResult',request:m.panelRequest,result,error});return m
+ }
+ await expect.poll(async()=>(await actions(page,'permissionList')).length).toBe(1)
+ await respond('permissionList',{version:'1',rules:[]})
+ await page.getByLabel('添加拒绝规则').click()
+ const field=page.getByRole('textbox',{name:'权限规则',exact:true})
+ await field.fill('BadRule');await field.press('Enter');await respond('permissionChange',null,'不支持此工具')
+ await expect(page.getByRole('alert')).toContainText('不支持此工具');await expect(field).toHaveValue('BadRule')
+ const item={rule:'Read(private/**)',behavior:'deny',source:'userSettings'}
+ await field.fill(item.rule);await page.getByLabel('保存范围').selectOption(item.source);await field.press('Enter')
+ const req=await respond('permissionChange',{rules:[item],version:'2'})
+ expect(req).toMatchObject({...item,remove:false,version:'1'})
+ const del=page.getByLabel('删除拒绝规则 Read(private/**)');await del.click();await page.getByRole('button',{name:'删除规则',exact:true}).click()
+ expect(await respond('permissionChange',{rules:[],version:'3'})).toMatchObject({...item,remove:true,version:'2'})
+ await expect(del).toHaveCount(0);expect(await actions(page,'send')).toHaveLength(0)
+})

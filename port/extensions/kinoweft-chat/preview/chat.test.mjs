@@ -733,10 +733,12 @@ test('Permissions shows session rules and revokes automatic reading on this sess
     })
     await page.getByTitle('Show command menu (/)').click()
     await page.getByText('Permissions', { exact: true }).click()
+    await page.waitForFunction(count=>sent.filter(m=>m.type==='permissionList').length===count,readApproved?1:2)
+    await completeOperation(page,'permissionList',undefined,{rules:[],version:'initial'})
     await page.getByText('/demo/project', { exact: true }).waitFor()
     assert.doesNotMatch(
       await page.locator('body').innerText(),
-      /此操作尚未连接|Enterprise managed|Add rule|Couldn’t load/,
+      /此操作尚未连接|Enterprise managed|Couldn’t load/,
     )
   }
   await open(true)
@@ -1223,5 +1225,26 @@ test('bookmarks outside the current page fetch only the saved response text',asy
   assert.deepEqual(request.ids,['old'])
   await page.getByRole('button',{name:/saved earlier reply/}).click()
   await page.getByText('No longer shown in the session',{exact:true}).waitFor()
+  assert.equal(await page.evaluate(()=>sent.some(m=>m.type==='send')),false)
+})
+
+test('permission dialog adds and removes a persisted rule only after host confirmation',async t=>{
+  const {page,update}=await panel(t,370)
+  await update({...sampleChat,permissionRules:[],workspaceRoot:'/demo'})
+  await page.getByTitle('Show command menu (/)').click()
+  await page.getByText('Permissions',{exact:true}).click()
+  await completeOperation(page,'permissionList',undefined,{rules:[],version:'v1'})
+  await page.getByRole('button',{name:'Add rule to Deny'}).click()
+  const field=page.getByLabel('Permission rule',{exact:true})
+  await field.fill('Read(private/**)');await field.press('Enter')
+  const item={source:'localSettings',rule:'Read(private/**)',behavior:'deny'}
+  const req=await completeOperation(page,'permissionChange',undefined,{rules:[item],version:'v2'})
+  assert.deepEqual([req.rule,req.source,req.behavior,req.remove,req.version],[item.rule,item.source,item.behavior,false,'v1'])
+  await page.getByRole('button',{name:'Remove deny rule Read(private/**)'}).click()
+  await page.getByRole('button',{name:'Remove rule',exact:true}).click()
+  await page.waitForFunction(()=>sent.filter(a=>a.type==='permissionChange').length===2)
+  const remove=await completeOperation(page,'permissionChange',undefined,{rules:[],version:'v3'})
+  assert.equal(remove.remove,true);assert.equal(remove.version,'v2');assert.equal(remove.source,item.source)
+  await page.getByText('Deny (0)',{exact:true}).waitFor()
   assert.equal(await page.evaluate(()=>sent.some(m=>m.type==='send')),false)
 })

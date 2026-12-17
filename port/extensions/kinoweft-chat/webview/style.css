@@ -214,3 +214,16 @@ dialog.rewind{padding:12px;margin:auto;width:min(416px,calc(100vw - 24px));max-h
 .transcript .thread, .transcript .column, footer .column.bottom {width:100%;max-width:var(--kw-transcript-width,1280px);margin-inline:auto}
 
 .history-row .recent-item .history-excerpt{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:3px;opacity:.76;font-weight:400}
+.permission-editor{min-width:0;overflow-wrap:anywhere;padding:0 6px;font-size:13px}
+.permission-editor header,.permission-editor .rule-row,.permission-editor label{display:flex;align-items:center;gap:8px;justify-content:space-between}
+.permission-editor header{margin-top:10px;border-bottom:1px solid var(--border)}
+.permission-editor .rule-row{padding:7px 0;border-bottom:1px solid color-mix(in srgb,var(--border) 65%,transparent)}
+.permission-editor .rule-row>div,.permission-editor .rule-row>span{min-width:0;flex:1}
+.permission-editor code{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--fg);font-family:var(--vscode-editor-font-family,monospace)}
+.permission-editor small,.permission-editor p{display:block;color:var(--muted);font-size:12px;line-height:1.55}
+.permission-editor button{flex:none;padding:4px 7px;border-radius:4px}
+.permission-editor button:not(.primary){color:var(--accent)}
+.permission-editor button:hover{background:var(--surface)}
+.permission-editor form{display:grid;gap:10px;min-width:0;grid-template-columns:minmax(0,1fr)}
+.permission-editor input,.permission-editor select{font:inherit;min-width:0;max-width:100%;padding:5px 6px;border:1px solid var(--border);background:var(--vscode-input-background,var(--surface));color:var(--fg);border-radius:4px}
+.permission-editor select{max-width:68%}

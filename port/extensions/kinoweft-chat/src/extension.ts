@@ -1,6 +1,7 @@
 import {spinnerVerbs,transcriptPixels} from './preferences.ts'
 import {enabledTools,setToolEnabled} from './external.ts'
 import {adjacentSession,sessionIndex,type SessionOperation} from './sessions.ts'
+import {Rulebook,decision,mutation,projectFile} from './rulebook.ts'
 import {permissionRules} from './permissions.ts'
 import {SessionTree} from './session-tree.ts'
 import * as vscode from 'vscode'
@@ -261,7 +262,13 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
     if(frame?.panel)frame.panel.reveal(undefined,true)
     else {await this.reveal();if(this.sidebar&&this.sidebar.run!==run)this.show(this.sidebar,run)}
   }
+  private rulebook(){
+    this.guard();check(this.profile,'请先登录')
+    return new Rulebook(this.root,this.history,this.transport.gateway.origin+'/'+this.profile.user.id)
+  }
   enhance(r:Conversation,env:Environment){
+    const book=this.rulebook()
+    env.permission=async(name,args)=>decision((await book.read()).rules,name,args)
     env.hooks=r.hookEnabled?this.project.hooks:[]
     env.children=()=>this.delegation.list(r.session.id)
     env.stopTask=id=>this.delegation.stop(id,r.session.id)
@@ -300,7 +307,7 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
     web.options={enableScripts:true,enableCommandUris:false,localResourceRoots:[resource(this.ctx,'dist')]}
     const listener=web.onDidReceiveMessage((m:unknown)=>{
       if(!isData(m)||typeof m.type!=='string')return
-      const request=KINOWEFT_LOCAL_PREVIEW&&typeof m.panelRequest==='string'?m.panelRequest:undefined
+      const request=(KINOWEFT_LOCAL_PREVIEW||m.type==='permissionList'||m.type==='permissionChange')&&typeof m.panelRequest==='string'?m.panelRequest:undefined
       const generation=this.generation
       const reply=(error?:string,result?:unknown)=>{
         if(generation!==this.generation||this.disposed||f.gone)return
@@ -722,6 +729,24 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
       case 'moveQueued':check(m.direction===1||m.direction===-1,'队列位置无效');r.moveQueued(id,m.direction);break
       case 'resume':r.resume();break
       case 'dismiss':r.error='';r.notice='';r.notify();break
+      case 'permissionList':return this.rulebook().read()
+      case 'permissionChange':{
+        const book=this.rulebook(),change=mutation(m),gen=this.generation
+        const guard=()=>{
+          check(!f.gone&&gen===this.generation&&f.run===r&&this.active.get(s.id)===r&&!s.archived,'会话已变化，请重新打开权限设置')
+          this.guard(change.source==='projectSettings'?projectFile:undefined)
+        }
+        guard()
+        if(!change.remove&&change.behavior==='allow'||change.remove&&change.behavior!=='allow'){
+          const scope={localSettings:'当前项目（仅自己）',userSettings:'此账号的所有项目',projectSettings:'当前项目（共享文件）'}[change.source]
+          const detail=`${change.rule}\n${scope}\n${change.remove?'删除限制后将按其余规则和当前模式执行。':'匹配的操作可以跳过逐次确认。命令以当前用户权限运行，可能访问工作区以外的文件和网络。'}`
+          check(await vscode.window.showWarningMessage(change.remove?'移除此权限限制？':'允许自动执行这条规则？',{modal:true,detail},'确认')==='确认','已取消权限更改')
+        }
+        guard()
+        const snapshot=await book.change(change,guard)
+        guard()
+        return snapshot
+      }
       case 'revoke':r.readApproved=false;r.notify();break
       case 'selectHunks':case 'resetEdit':{
         check(r.pending?.id===id&&(r.pending.revision??0)===m.revision,'差异已过期，请核对最新内容')
@@ -874,10 +899,14 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
       }
       case 'inspectTool':{
         this.ensureIdle(r);check(this.cliReady,'未安装当前平台的 KinoWeft CLI')
+        check(decision((await this.rulebook().read()).rules,'mcp',{server:id.slice(4),tool:'tools/list'})!=='deny','权限规则已拒绝此 MCP 服务')
+        check(!f.gone&&f.run===r&&this.active.get(s.id)===r,'会话已变化')
         await r.inspection.inspect(s,id,this,()=>r.notify(),async command=>{
           const detail=`${command}\n\n工作目录 ${this.root}\n此进程可访问网络和工作区外文件。只请求工具列表，结果不会发给模型。`
           const ok=await vscode.window.showWarningMessage(`启动 MCP 服务 ${id.slice(4)} 并检查工具？`,{modal:true,detail},'启动并检查')
-          return ok==='启动并检查'&&!f.gone&&f.run===r&&this.active.get(s.id)===r
+          if(ok!=='启动并检查')return false
+          const policy=decision((await this.rulebook().read()).rules,'mcp',{server:id.slice(4),tool:'tools/list'})
+          return policy!=='deny'&&!f.gone&&f.run===r&&this.active.get(s.id)===r
         });break
       }
       case 'blockCommands':{
