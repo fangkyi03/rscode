@@ -274,3 +274,70 @@ test('rewind list pages by immutable user ID without leaking attachments or synt
  assert.equal(points.at(-1)?.text,'code.ts');assert.ok(!points.some(p=>p.id==='4'||p.id==='new'||p.text.includes('attached data')))
  assert.throws(()=>rewindPoints(entries,'missing'),/失效/)
 })
+
+test('session tool controls exclude hidden names and reject guessed calls, forks inherit independent settings',async t=>{
+ const {setToolEnabled}=await import('../src/external.ts')
+ const {branch,compact}=await import('../src/history.ts')
+ let first=true
+ const {run,session,history,services,requests}=setup(t,async()=>{
+   if(!first)return result()
+   first=false
+   return {...result(''),calls:[{name:'mcp',id:'guess',arguments:{server:'hidden',tool:'query',input:{}}}]}
+ })
+ const names=services.configured=['mcp:hidden','mcp:public','plugin:extra']
+ assert.throws(()=>setToolEnabled(session,names,'mcp:fake',true))
+ setToolEnabled(session,names,'mcp:hidden',false);setToolEnabled(session,names,'plugin:extra',false)
+ await run.submit(prompt('list tools'))
+ assert.match(requests[0].messages[0].content,/mcp:public/)
+ assert.doesNotMatch(requests[0].messages[0].content,/mcp:hidden|plugin:extra/)
+ assert.match(requests[1].messages.at(-1)!.content,/未配置此外部工具/)
+ assert.ok(!requests[0].tools.some(t=>t.name==='plugin'))
+ const saved=history.load(session.id)
+ for(const copy of [branch(saved),compact(saved)]){
+   assert.deepEqual(copy.disabledTools,['mcp:hidden','plugin:extra'])
+   setToolEnabled(copy,names,'mcp:hidden',true);assert.equal(saved.disabledTools?.length,2)
+ }
+ setToolEnabled(session,names,'mcp:public',false);await run.submit(prompt('again'))
+ assert.ok(!requests.at(-1)!.tools.some(t=>t.name==='mcp'))
+})
+
+test('manual MCP inspection uses one approved CLI process for every page, rejecting loops and late approval',async t=>{
+ const {mkdirSync,existsSync}=await import('node:fs')
+ const {discoverProject}=await import('../src/project.ts')
+ const {run,root,services,session,requests}=setup(t)
+ mkdirSync(join(root,'.kinoweft'))
+ const config=join(root,'.kinoweft','tools.json'),marker=join(root,'started')
+ const script=`require('node:fs').writeFileSync('started','1');
+ require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
+   const msg=JSON.parse(line);if(!msg.id)return
+   const respond=result=>console.log(JSON.stringify({id:msg.id,jsonrpc:'2.0',result}))
+   if(msg.id===1)return respond({})
+   if(msg.method!=='tools/list')process.exit(2)
+   if(process.argv[1]==='hang')return
+   if(!msg.params.cursor||process.argv[1]==='loop')return respond({tools:[{name:'first',inputSchema:{extra:'x'.repeat(72000)}}],nextCursor:'next-page'})
+   if(msg.params.cursor==='next-page')respond({tools:[{name:'second',description:'safe',private:'hidden'}]})
+ })`
+ const entry=(mode:string)=>({command:process.execPath,args:['-e',script,mode]})
+ writeFileSync(config,JSON.stringify({mcpServers:{example:entry('pages'),loop:entry('loop'),hang:entry('hang')}}))
+ const project=await discoverProject(root);services.configured=project.configured!
+ assert.deepEqual(services.configured,['mcp:example','mcp:loop','mcp:hang'])
+ assert.doesNotMatch(JSON.stringify(project.info),/next-page/)
+ const inspect=(key:string,approve:(cmd:string)=>Promise<boolean>)=>run.inspection.inspect(session,key,services,()=>{},approve)
+ await inspect('mcp:example',async()=>false);assert.equal(existsSync(marker),false)
+ let approvals=0
+ await inspect('mcp:example',async cmd=>{approvals++;assert.match(cmd,/node/);return true})
+ assert.equal(approvals,1);assert.deepEqual(run.inspection.state?.tools,[{name:'first',description:''},{name:'second',description:'safe'}])
+ await inspect('mcp:loop',async()=>true);assert.match(run.inspection.state?.reason||'',/分页标记重复/)
+ let started=false
+ const slow=inspect('mcp:hang',async()=>{started=true;return true});await until(()=>started);run.inspection.reset();await slow
+ assert.equal(run.inspection.state,undefined)
+ rmSync(marker);let accept!:(value:boolean)=>void
+ const late=inspect('mcp:example',async()=>new Promise(resolve=>{accept=resolve}));await until(()=>!!accept)
+ run.inspection.reset();accept(true);await late;assert.equal(existsSync(marker),false)
+ session.disabledTools=['mcp:example'];await assert.rejects(inspect('mcp:example',async()=>true),/未启用/)
+ session.mode='plan';await assert.rejects(inspect('mcp:loop',async()=>true),/当前模式/)
+ assert.equal(requests.length,0);assert.equal(session.entries.length,0)
+ writeFileSync(config,JSON.stringify({mcp:{broken:{args:['private argument']}}}))
+ const bad=await discoverProject(root);assert.match(bad.info.configError||'',/配置无效/);assert.deepEqual(bad.configured,[])
+ assert.doesNotMatch(JSON.stringify(bad),/private argument/)
+})

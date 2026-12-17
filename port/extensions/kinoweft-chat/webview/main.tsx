@@ -1,3 +1,4 @@
+import { ExternalTools } from './external.tsx'
 import { CommandMenu, ChatHelp } from './command-menu.tsx'
 import { commandWithArgs } from './local-command.ts'
 import { Recall } from './recall.ts'
@@ -1217,13 +1218,7 @@ function App() {
         ) : (
           <section class="settings">
             <h3>外部工具</h3>
-            <p>每次使用都需要确认。工具按工作区配置，采用 stdio 连接 MCP 服务。</p>
-            {s.toolNames.map((n) => (
-              <div class="line">
-                <Terminal />
-                {n}
-              </div>
-            ))}
+            <ExternalTools s={s} send={send} />
             <button class="line" onClick={() => send('toolsConfig')}>
               <Settings2 />
               编辑工具配置

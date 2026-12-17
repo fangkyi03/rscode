@@ -1,5 +1,5 @@
 import { build } from 'esbuild'
-import { mkdir, writeFile, readFile, copyFile } from 'node:fs/promises'
+import { mkdir, writeFile, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 if(process.argv.includes('--local')) {
   const {buildPreview}=await import('./preview/build.mjs')
@@ -14,7 +14,7 @@ async function buildRelease(){
     build({ ...common, entryPoints:['webview/main.tsx'], outfile:'dist/chat.js', format:'iife', platform:'browser', jsx:'automatic', jsxImportSource:'preact' }),
     build({ ...common, entryPoints:['webview/mermaid.ts'], outfile:'dist/mermaid.js', format:'iife', platform:'browser' })
   ])
-  await copyFile('webview/style.css', 'dist/chat.css')
+  await writeFile('dist/chat.css', (await Promise.all(['theme','style','external'].map(name=>readFile(`webview/${name}.css`, 'utf8')))).join('\n'))
   const deps=new Set(builds.flatMap(build=>Object.keys(build.metafile.inputs)).map(file=>file.match(/^node_modules\/((?:@[^/]+\/)?[^/]+)/)?.[1]).filter(Boolean))
   let notices=''
   for (const name of [...deps].sort()) {

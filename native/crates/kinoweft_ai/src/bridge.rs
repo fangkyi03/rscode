@@ -185,6 +185,10 @@ impl Channel {
                 self.confirm(json!({"kind":"command","program":p.program,"args":p.args,"background":background}))?;
                 if name == "mcp" {
                     let result = mcp(agent, &p, arg("tool")?, &a["input"], &self.cancel)?;
+                    // Keep the list valid JSON even for servers with large input schemas.
+                    if arg("tool")? == "tools/list" {
+                        return Ok(json!({"result":redact(&result)}));
+                    }
                     return Ok(json!({"result":redact(&truncate(&result,64000))}));
                 }
                 self.process(agent, &p, background)

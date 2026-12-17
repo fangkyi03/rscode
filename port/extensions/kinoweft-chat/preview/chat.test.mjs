@@ -76,6 +76,18 @@ test('local extension loads the branded view, with no alternate chat entry', () 
   }
 })
 
+test('display copy keeps real project paths, storage keys and theme references intact', () => {
+  const js = readFileSync(join(dist, 'index.js'), 'utf8')
+  const css = readFileSync(join(dist, 'index.css'), 'utf8')
+  assert.doesNotMatch(js, /KinoWeft\.(?:md|ai|com)\b|--app-KinoWeft-|KinoWeft-vscode-/i)
+  assert.match(js, /Make an AGENTS\.md/)
+  assert.match(js, /claude-vscode-last-model-words/)
+  for (const token of ['--app-claude-orange', '--app-claude-clay-button-orange']) {
+    assert.ok(js.includes(`var(${token})`))
+    assert.ok(css.includes(`${token}: var(--kw-`))
+  }
+})
+
 test('Google sign-in stays in the KinoWeft host', async (t) => {
   const { page, update } = await panel(t, 340)
   await update({ profile: null })
@@ -979,3 +991,26 @@ for (const [theme, background, foreground] of [
       [background, foreground],
     )
   })
+
+test('MCP and plugin panels use the current session and never submit a model turn', async (t) => {
+  const {page,update}=await panel(t,290)
+  const key='mcp:local', data={...sampleChat,cliReady:true,toolNames:[key,'plugin:extra']}
+  await update(data)
+  await slash(page,'/mcp')
+  const dialog=page.locator('dialog[open]')
+  await dialog.getByText('检查工具').click()
+  await update({...data,toolCheck:{key,status:'failed',reason:'MCP 请求失败'}})
+  await dialog.getByText('重试').click()
+  await update({...data,toolCheck:{key,status:'ready',tools:[{name:'search',description:'查找项目文件'}]}})
+  await dialog.getByText('查找项目文件').waitFor()
+  await dialog.getByRole('switch',{name:'MCP local'}).click()
+  await update({...data,session:{...initial.session,disabledTools:[key]}})
+  assert.equal(await dialog.getByRole('switch').getAttribute('aria-checked'),'false')
+  assert.equal(await dialog.getByText('检查工具').count(),0)
+  await page.keyboard.press('Escape');await slash(page,'/plugins')
+  await dialog.getByRole('switch',{name:'插件 extra'}).click()
+  assert.deepEqual(await page.evaluate(()=>sent.filter(m=>['toolEnabled','inspectTool','send'].includes(m.type))),[
+    {type:'inspectTool',session:'one',id:key},{type:'inspectTool',session:'one',id:key},
+    {type:'toolEnabled',session:'one',id:key,value:false},{type:'toolEnabled',session:'one',id:'plugin:extra',value:false},
+  ])
+})

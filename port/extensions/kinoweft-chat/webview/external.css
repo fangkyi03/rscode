@@ -1,0 +1,10 @@
+.kw-tools,.kw-service {display:grid;grid-template-columns:minmax(0,1fr);gap:9px;min-width:0;overflow-wrap:anywhere}
+.kw-service {padding-block:10px;border-block-start:1px solid #8884}
+.kw-service-row {display:flex;gap:10px;align-items:center;justify-content:space-between}
+.kw-service-row>div {min-width:0}
+.kw-service small {display:block;margin-top:3px;line-height:1.5}
+.kw-service button {padding:5px 9px;border:1px solid #8885;border-radius:6px;flex-shrink:0;font-size:12px}
+.kw-service button[aria-checked=true] {color:var(--accent);background:color-mix(in srgb,var(--accent) 9%,transparent);border-color:color-mix(in srgb,var(--accent) 40%,transparent)}
+.kw-service summary {cursor:pointer;color:var(--accent)}
+.kw-service details>div {padding:7px 0 0 12px}
+.kw-service details {max-height:32vh;overflow:auto}

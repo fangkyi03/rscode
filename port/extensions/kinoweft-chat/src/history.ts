@@ -7,7 +7,7 @@ export const scopeKey=(root:string,account:string)=>createHash('sha256').update(
 export const newSession=(model='',mode:Mode='agent'):Session=>({id:randomUUID(),title:'',model,mode,effort:'default',archived:false,updated:Date.now(),revision:0,entries:[]})
 export function branch(s:Session,end=s.entries.length){
   const copy=newSession(s.model,s.mode)
-  copy.blockCommands=s.blockCommands;copy.outputStyle=s.outputStyle;copy.effort=s.effort;copy.parent=s.id;copy.title='分支 · '+(s.title||'新会话').replace(/^分支 · /,'');copy.group=s.group
+  copy.disabledTools=s.disabledTools?.slice();copy.blockCommands=s.blockCommands;copy.outputStyle=s.outputStyle;copy.effort=s.effort;copy.parent=s.id;copy.title='分支 · '+(s.title||'新会话').replace(/^分支 · /,'');copy.group=s.group
   copy.entries=structuredClone(s.entries.slice(0,end));return copy
 }
 // The webview identifies an inclusive checkpoint by message UUID. Never split a tool batch.
@@ -21,7 +21,7 @@ export function forkAt(s:Session,id:string,manual:boolean){
   return copy
 }
 export function summary(s:Session):Summary {
-  return {outputStyle:s.outputStyle,blockCommands:s.blockCommands,id:s.id,title:s.title,updated:s.updated,model:s.model,mode:s.mode,archived:s.archived,parent:s.parent,pinned:s.pinned,group:s.group,count:s.entries.length}
+  return {disabledTools:s.disabledTools,outputStyle:s.outputStyle,blockCommands:s.blockCommands,id:s.id,title:s.title,updated:s.updated,model:s.model,mode:s.mode,archived:s.archived,parent:s.parent,pinned:s.pinned,group:s.group,count:s.entries.length}
 }
 export function row(e:Entry):Row {
   const {message,...meta}=e

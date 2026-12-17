@@ -291,6 +291,11 @@ import { panels } from './panels.tsx'
     stream.text = text
     streamEvent({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: delta } })
   }
+  const enabled = key => !state.session.blockCommands && !state.session.disabledTools?.includes(key)
+  const servers = () => (state.toolNames || []).filter(key => key.startsWith('mcp:')).map(key => ({
+    name: key.slice(4),
+    status: !enabled(key) ? 'disabled' : state.toolCheck?.key === key && state.toolCheck.status === 'failed' ? 'failed' : 'pending',
+  }))
   function init() {
     rewindPreview = undefined
     stream = undefined
@@ -309,8 +314,8 @@ import { panels } from './panels.tsx'
       model: model(),
       permissionMode: mode(),
       capabilities: [],
-      tools: state.toolNames || [],
-      mcp_servers: [],
+      tools: (state.toolNames || []).filter(enabled),
+      mcp_servers: servers(),
       slash_commands: state.skillNames || [],
       skills: state.skillNames || [],
       agents: [],
@@ -699,7 +704,7 @@ import { panels } from './panels.tsx'
           },
         })
       case 'get_mcp_servers':
-        return send({ mcpServers: [] })
+        return send({ mcpServers: servers() })
       case 'engine_ui_state':
         return send({ available: false })
       case 'list_files_request': {
@@ -918,7 +923,7 @@ import { panels } from './panels.tsx'
                 { label: '目录', value: state.workspaceRoot || state.workspace || '未打开' },
                 { label: '信任', value: state.trusted ? '已信任' : '未信任' },
                 { label: 'CLI', value: state.cliReady ? '已就绪' : '不可用' },
-                { label: '外部工具', value: state.toolNames.join('、') || '未配置' },
+                { label: '外部工具', value: state.toolNames.filter(enabled).join('、') || (state.toolNames.length ? '已停用' : '未配置') },
               ],
             },
           ],

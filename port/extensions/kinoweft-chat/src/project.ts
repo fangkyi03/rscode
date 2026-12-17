@@ -1,7 +1,7 @@
 import {opendir,stat} from 'node:fs/promises'
 import {randomUUID} from 'node:crypto'
 import {readBytes,safePath,text} from './files.ts'
-import {parseCommand,redact,showCommand,type Command} from './processes.ts'
+import {configuredTools,parseCommand,redact,showCommand,type Command} from './processes.ts'
 import {check,isData,type Attachment,type ProjectInfo,type Definition,type Data,type Todo} from './types.ts'
 import type {Environment} from './tools.ts'
 
@@ -15,7 +15,7 @@ export const emptyProject=():ProjectInfo=>({skills:[],rules:[],commands:[],agent
 export const hookEvents=['UserPromptSubmit','PreToolUse','PostToolUse','PostToolUseFailure','Stop'] as const
 export type HookEvent=typeof hookEvents[number]
 export type Hook=Command & {event:HookEvent;tool?:string}
-export type Catalog={info:ProjectInfo;hooks:Hook[]}
+export type Catalog={configured?:string[];info:ProjectInfo;hooks:Hook[]}
 const simple=/^[\w-]{1,80}$/
 const definitions=async(root:string,dir:string,folder:boolean)=>{
  const paths:string[]=[]
@@ -60,8 +60,11 @@ export async function discoverProject(root:string):Promise<Catalog>{
    }
  }
  for(const p of rules.slice(0,48))try{const f=await stat(await safePath(root,p));if(f.isFile()&&f.size>0&&f.size<=64000)info.rules.push(p)}catch{}
+ let configured:string[]=[]
  let config=''
- try{config=await safePath(root,'.kinoweft/tools.json')}catch{}
+ try{config=await safePath(root,'.kinoweft/tools.json')}catch(e){
+   if(!(e instanceof Error&&e.message==='文件不存在'))info.configError='无法安全读取 .kinoweft/tools.json，请检查文件类型和权限。'
+ }
  if(config)try{
    const cfg=JSON.parse(text(await readBytes(config,256*1024)))
    check(isData(cfg),'工具配置应为 JSON 对象')
@@ -74,8 +77,9 @@ export async function discoverProject(root:string):Promise<Catalog>{
        info.hooks.push(`${hook.event}${hook.tool?' · '+hook.tool:''} · ${redact(hook.program)}`)
      }
    }
+   configured=configuredTools(cfg)
  }catch{info.configError='工具或 Hook 配置无效，请检查 .kinoweft/tools.json';info.hooks=[];hooks.length=0}
- return {info,hooks}
+ return {info,hooks,configured}
 }
 export async function definitionAttachment(root:string,def:Definition,kind:'skill'|'agent'|'command',args=''):Promise<Attachment>{
  const input=def.path?frontmatter(await document(root,def.path)).body:def.description

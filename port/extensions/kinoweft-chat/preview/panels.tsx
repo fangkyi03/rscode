@@ -1,3 +1,4 @@
+import { ExternalTools } from '../webview/external.tsx'
 import { Tasks, Agents, OutputStyles, CommandPolicy, ContextUsage } from '../webview/project.tsx'
 import { render } from 'preact'
 import { SignIn, SignOut, Account } from '../webview/login.tsx'
@@ -67,7 +68,6 @@ export function panels(send: Send, insert: (name: string) => void) {
     const s = state,
       props = { s, send, page },
       project = s.project
-    const tools = s.toolNames.filter((n) => n.startsWith(name === 'mcp' ? 'mcp:' : 'plugin:'))
     const config = (
       <>
         <button onClick={() => send('toolsConfig')}>编辑 .kinoweft/tools.json</button>
@@ -177,7 +177,7 @@ export function panels(send: Send, insert: (name: string) => void) {
           <CommandPolicy {...props} />
         ) : (
           <>
-            {project?.configError && <p role="alert">{project.configError}</p>}
+            {name === 'hooks' && project?.configError && <p role="alert">{project.configError}</p>}
             {name === 'hooks' ? (
               <>
                 {project?.hooks?.length ? (
@@ -198,14 +198,7 @@ export function panels(send: Send, insert: (name: string) => void) {
                 )}
               </>
             ) : (
-              <>
-                {tools.length ? (
-                  tools.map((n) => <p>{n.slice(n.indexOf(':') + 1)} · 已配置</p>)
-                ) : (
-                  <p>工作区尚未配置{name === 'mcp' ? ' MCP 服务' : '插件'}。</p>
-                )}
-                <small>本机使用 stdio 连接，每次调用均需审批。</small>
-              </>
+              <ExternalTools {...props} kind={name === 'mcp' ? 'mcp' : 'plugin'} />
             )}
             {config}
           </>

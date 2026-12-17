@@ -1,0 +1,21 @@
+/* Both chat surfaces follow runtime theme changes, including the sign-in dialog. */
+:root {
+  --kw-accent: #6fe7ff;
+  --kw-main: #5b5ce2;
+  --kw-main-hover: #4549bd;
+  --kw-plan: #b18cff;
+  --kw-ink: #ffffff;
+}
+body.vscode-light, body.vscode-high-contrast-light, [data-theme='light'] {
+  --kw-accent: #4055d4;
+  --kw-main: #4b50cc;
+  --kw-main-hover: #3b3fa8;
+  --kw-plan: #6f4bd1;
+}
+body.vscode-high-contrast, body.vscode-high-contrast-light {
+  --kw-accent: var(--vscode-focusBorder, currentColor);
+  --kw-plan: var(--vscode-focusBorder, currentColor);
+  --kw-main: var(--vscode-button-background, ButtonFace);
+  --kw-main-hover: var(--vscode-button-hoverBackground, ButtonFace);
+  --kw-ink: var(--vscode-button-foreground, ButtonText);
+}

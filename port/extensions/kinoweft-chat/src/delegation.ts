@@ -31,7 +31,7 @@ export class Delegation {
    const role=await definitionAttachment(env.root,agent,'agent')
    const approved=await env.approve({id:randomUUID(),kind:'external',title:'启动子任务 · '+agent.name,detail:`${model.name} · ${agent.edits?'逐次确认修改与命令':'只读'} · ${args.background===true?'后台':'前台'}\n用量单独记录，与本次提问共用积分上限。子任务使用独立会话和审批权限。\n\n${prompt}\n\n${role.body}`})
    check(approved.approved,approved.note||'用户拒绝启动子任务');env.signal.throwIfAborted();env.guard()
-   const s=newSession(modelKey(model),mode);s.parent=parent.session.id;s.title=agent.name+' · '+prompt.slice(0,56);s.effort=effortFor(model,parent.session.effort)
+   const s=newSession(modelKey(model),mode);s.disabledTools=parent.session.disabledTools?.slice();s.blockCommands=parent.session.blockCommands;s.parent=parent.session.id;s.title=agent.name+' · '+prompt.slice(0,56);s.effort=effortFor(model,parent.session.effort)
    const child=create(s),job:Job={id:randomUUID(),target:s.id,title:s.title,started:Date.now(),state:'running',output:'',canDetach:args.background!==true}
    const task:Task={parent,child,job};this.tasks.set(job.id,task);this.owner.set(s.id,task)
    const cancel=()=>{this.stop(job.id,parent.session.id)}

@@ -8,7 +8,7 @@ import {cellDetails,failureDetails,problemDetails,relevantProblems} from './fixe
 import {check,isData,type Attachment,type Chip,type Edit} from './types.ts'
 import {excluded,fileAttachment,relative,safePath,list} from './files.ts'
 import {discoverProject} from './project.ts'
-import {redact,toolConfig} from './processes.ts'
+import {redact} from './processes.ts'
 export const setting=<T>(key:string,fallback:T)=>vscode.workspace.getConfiguration('kinoweft').get<T>(key,fallback)
 export const rootFolder=()=>vscode.workspace.workspaceFolders?.find(f=>f.uri.scheme==='file')?.uri.fsPath??''
 export const chip=({body,...c}:Attachment):Chip=>({...c,...(c.kind==='image'?{preview:body}:{})})
@@ -127,8 +127,7 @@ export class Editor implements vscode.Disposable,vscode.TextDocumentContentProvi
   }
   async discover(){
     const project=await discoverProject(this.trusted?this.root:'')
-    const configured=this.trusted?await toolConfig(this.root).then(cfg=>Object.entries(cfg).flatMap(([kind,items])=>Object.keys(items).map(name=>kind+':'+name))).catch(()=>[] as string[]):[]
-    return {project,configured}
+    return {project,configured:project.configured??[]}
   }
   provideTextDocumentContent(uri:vscode.Uri){return this.previews.get(uri.toString())??''}
   private virtual(file:string,content:string){const u=vscode.Uri.from({scheme:'kinoweft-preview',path:'/'+randomUUID()+'/'+path.basename(file)});this.previews.set(u.toString(),content);if(this.previews.size>80)this.previews.delete(this.previews.keys().next().value!);return u}

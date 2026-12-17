@@ -108,11 +108,13 @@ test('running command can detach, survive parent cancellation, then stop only in
 })
 test('delegation isolates the child transcript, applies plan restrictions and refuses recursive delegation',async t=>{
  const {session,db,env,jobs,root}=fixture(t);const registry=new Delegation();let child!:Conversation,observed=false
+ session.disabledTools=['mcp:hidden']
  const prompt='review the code';const svc:any={history:db,jobs,root,trusted:true,skills:[],configured:[],guard:()=>{},models:[model],maxSteps:2,finished(){},updated(c:Conversation){registry.update(c)},transport:{chat:async(r:any)=>{observed=true;assert.ok(r.messages.at(-1).content.includes(prompt));assert.equal(r.tools.find((t:any)=>t.name==='write_file'||t.name==='delegate'),undefined);return {calls:[],text:'Reviewed',truncated:false}}}}
  const parent=new Conversation(session,svc);const agents=(await discoverProject(root)).info.agents;env.mode='plan';env.modelKey=session.model
  const start=(name:string)=>registry.start(parent,env,{agent:name,prompt},[model],agents,s=>child=new Conversation(s,svc))
  await assert.rejects(start('implement'),/不能委派/);env.approve=async()=>({approved:false});await assert.rejects(start('review'),/拒绝/);assert.equal(observed,false)
  env.approve=async()=>({approved:true});const result=await start('review');assert.match(result,/Reviewed/);assert.equal(child.session.parent,session.id);assert.equal(0,parent.session.entries.length);assert.equal(registry.list(session.id)[0].state,'done');assert.equal(db.load(child.session.id).entries.length,2)
+ assert.deepEqual(child.session.disabledTools,['mcp:hidden']);assert.notEqual(child.session.disabledTools,session.disabledTools)
  await assert.rejects(registry.start(child,env,{agent:'review',prompt},[model],agents,s=>new Conversation(s,svc)),/再创建/);registry.clear()
 })
 test('multiple tabs serialize all requests because any model may debit the paid wallet',async()=>{

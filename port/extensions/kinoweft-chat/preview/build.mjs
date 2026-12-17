@@ -63,7 +63,8 @@ export async function buildPreview() {
     brand(dist)
     const css = join(dist, 'index.css')
     const styles = readFileSync(css, 'utf8').replaceAll('#d97757', '#6fe7ff').replaceAll('#c6613f', '#5b5ce2')
-    writeFileSync(css, styles + '\n' + readFileSync('preview/overrides.css', 'utf8'))
+    const shared = ['webview/theme.css', 'preview/overrides.css', 'webview/external.css']
+    writeFileSync(css, [styles, ...shared.map(file => readFileSync(file, 'utf8'))].join('\n'))
     await build({
       entryPoints: ['preview/bridge.js'],
       bundle: true,

@@ -1,3 +1,4 @@
+import {enabledTools,ToolInspection} from './external.ts'
 import {EditReview} from './review.ts'
 import {randomUUID} from 'node:crypto'
 import {check,err,modelKey,type Prompt,type SideExchange,type Attachment,type Model,type Session,type Approval,type Phase,type Change,type Decision,type Edit,type Todo,type RewindAction,type PlanReview,required} from './types.ts'
@@ -14,6 +15,7 @@ export interface Services {
   editor:(kind:string,path?:string)=>string;guard:(file?:string)=>void;updated:(run:Conversation,full?:boolean)=>void;finished:(run:Conversation,cloud:boolean)=>void
 }
 export class Conversation {
+  readonly inspection=new ToolInspection()
   rules:Attachment[]=[];usingMemory=false;hookEnabled=false;todos:Todo[]=[];
   session:Session;private svc:Services;private controller?:AbortController;private decide?:(d:Decision)=>void
   private timer?:NodeJS.Timeout;private disposed=false
@@ -29,7 +31,7 @@ export class Conversation {
   save(){this.svc.history.save(this.session);this.notify(true)}
   refreshChanges(){this.changes=this.session.revision?this.svc.history.edits(this.session.id).map(change):[]}
   attach(item:Attachment){check(this.attachments.length<12,'最多添加 12 个附件');check(!this.attachments.some(a=>a.id===item.id||a.kind===item.kind&&a.label===item.label&&item.kind!=='image'),'此附件已添加');check(this.attachments.reduce((n,a)=>n+a.body.length,item.body.length)<11_950_000,'附件过大');this.attachments.push(item);this.notify()}
-  dispose(){this.disposed=true;this.stopSide(true);this.stop();this.svc.jobs.stop(undefined,this.session.id);clearTimeout(this.timer);this.queue=[];this.attachments=[];this.readApproved=false}
+  dispose(){this.disposed=true;this.inspection.reset();this.stopSide(true);this.stop();this.svc.jobs.stop(undefined,this.session.id);clearTimeout(this.timer);this.queue=[];this.attachments=[];this.readApproved=false}
   stop(){if(!this.controller)return;this.queuePaused=!!this.queue.length;this.phase='stopping';this.controller.abort();this.notify()}
   private editReview?:EditReview
   edit(id:string){check(this.pending?.id===id&&this.editReview,'编辑审批已结束或不允许分块');return this.editReview}
@@ -61,7 +63,7 @@ export class Conversation {
   private delta(text:string){this.phase='streaming';this.stream+=text;this.timer??=setTimeout(()=>{this.timer=undefined;this.notify()},40)}
   private options(prompt:Prompt,model:Model,signal:AbortSignal,shared?:Transport):TurnOptions{
     const svc=this.svc,transport=shared??withBudget(svc.transport,svc.maxPoints)
-    const env:Environment|undefined=svc.trusted?{root:svc.root,history:svc.history,jobs:svc.jobs,session:this.session.id,turn:randomUUID(),mode:prompt.mode,signal,approve:this.approve,guard:svc.guard,notify:()=>this.notify(),readApproved:()=>this.readApproved,editor:svc.editor,skills:svc.skills,configured:svc.configured}:undefined
+    const env:Environment|undefined=svc.trusted?{root:svc.root,history:svc.history,jobs:svc.jobs,session:this.session.id,turn:randomUUID(),mode:prompt.mode,signal,approve:this.approve,guard:svc.guard,notify:()=>this.notify(),readApproved:()=>this.readApproved,editor:svc.editor,skills:svc.skills,configured:enabledTools(this.session,svc.configured)}:undefined
     if(env){
       env.acceptEdits=()=>this.session.mode==='edits'
       env.transport=transport;env.modelKey=prompt.model;env.tasks=items=>{this.todos=items;this.notify()};env.currentTasks=()=>this.todos
@@ -77,6 +79,7 @@ export class Conversation {
     const ctrl=new AbortController(),options=this.options(prompt,model,ctrl.signal,shared)
     const plan=prepare(options)
     if(this.running){check(this.queue.length<8,'最多排队 8 条消息');this.queue.push({id:randomUUID(),prompt:structuredClone(prompt)});this.notify();return}
+    this.inspection.reset()
     this.session.mode=prompt.mode
     this.controller=ctrl;this.error='';this.notice='';this.stream='';this.streamModel=model.name;this.phase='thinking';this.activity='正在思考'
     const task=runTurn(options,plan)

@@ -424,19 +424,11 @@ pub(crate) fn mcp(
         .spawn()?;
     let mut writer = child.stdin.take().unwrap();
     let mut reader = BufReader::new(child.stdout.take().unwrap().take(1024 * 1024));
-    let call = if tool == "tools/list" {
-        json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}})
-    } else {
-        json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":tool,"arguments":input}})
-    };
+    let listing = tool == "tools/list";
+    let arguments = json!({"name":tool,"arguments":input});
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
-        let _=tx.send((||->Result<String>{
-        writeln!(writer,"{}",json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"KinoWeft","version":"1"}}}))?;
-        for id in [1,2]{loop{let mut line=String::new();ensure!(reader.read_line(&mut line)?>0,"MCP 已断开");let msg:Value=serde_json::from_str(&line)?;if msg["id"]!=id{continue;}ensure!(msg.get("error").is_none(),"MCP 请求失败");if id==2{return Ok(msg["result"].to_string())}break;}
-            writeln!(writer,"{}\n{}",json!({"jsonrpc":"2.0","method":"notifications/initialized"}),call)?;}
-        bail!("MCP 请求失败")
-    })());
+        let _ = tx.send(mcp_exchange(&mut reader, &mut writer, listing, arguments));
     });
     let deadline = std::time::Instant::now() + Duration::from_secs(30);
     let result = loop {
@@ -451,6 +443,72 @@ pub(crate) fn mcp(
     };
     terminate(&mut child);
     result
+}
+
+// One approved process and one deadline cover initialization and every list page.
+fn mcp_exchange(
+    reader: &mut impl BufRead,
+    writer: &mut impl Write,
+    listing: bool,
+    arguments: Value,
+) -> Result<String> {
+    let mut receive = |id: u32| -> Result<Value> {
+        loop {
+            let mut line = String::new();
+            ensure!(reader.read_line(&mut line)? > 0, "MCP 已断开或响应超过限制");
+            let mut msg: Value = serde_json::from_str(&line)?;
+            if msg["id"] != id || msg.get("method").is_some() {
+                continue;
+            }
+            ensure!(msg.get("error").is_none(), "MCP 请求失败");
+            ensure!(msg["result"].is_object(), "MCP 响应格式错误");
+            return Ok(msg["result"].take());
+        }
+    };
+    writeln!(
+        writer,
+        "{}",
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"KinoWeft","version":"1"}}})
+    )?;
+    receive(1)?;
+    writeln!(
+        writer,
+        "{}",
+        json!({"jsonrpc":"2.0","method":"notifications/initialized"})
+    )?;
+    if !listing {
+        writeln!(
+            writer,
+            "{}",
+            json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":arguments})
+        )?;
+        return Ok(receive(2)?.to_string());
+    }
+    let mut params = json!({});
+    let mut tools = Vec::new();
+    let mut cursors = std::collections::HashSet::new();
+    for id in 2..=65 {
+        writeln!(
+            writer,
+            "{}",
+            json!({"jsonrpc":"2.0","id":id,"method":"tools/list","params":params})
+        )?;
+        let mut result = receive(id)?;
+        tools.append(
+            result["tools"]
+                .as_array_mut()
+                .context("MCP 工具列表格式错误")?,
+        );
+        if result["nextCursor"].is_null() {
+            return Ok(json!({"tools":tools}).to_string());
+        }
+        let cursor = result["nextCursor"]
+            .as_str()
+            .context("MCP 分页标记格式错误")?;
+        ensure!(cursors.insert(cursor.to_owned()), "MCP 分页标记重复");
+        params = json!({"cursor":cursor});
+    }
+    bail!("MCP 工具列表超过 64 页")
 }
 
 fn read_schemas() -> Vec<Value> {

@@ -4,7 +4,6 @@ import {createInterface} from 'node:readline'
 import {join,isAbsolute} from 'node:path'
 import {accessSync,constants,lstatSync} from 'node:fs'
 import {check,required,isData,err,type Mode,type Job,type Data} from './types.ts'
-import {read} from './files.ts'
 export type Command={program:string;args:string[]}
 export function parseCommand(o:Data):Command {
   const program=required(o.program??o.command,1024);const args=o.args??[]
@@ -13,16 +12,19 @@ export function parseCommand(o:Data):Command {
 }
 export function showCommand(c:Command){return [c.program,...c.args].map(v=>/^[a-zA-Z0-9_.@/+=:-]+$/.test(v)?v:JSON.stringify(v)).join(' ')}
 export function redact(text:string){return text.replace(/\u001b\[[\d;?]*[a-zA-Z]/g,'').replace(/\b(sk-[\w-]{12,}|gh[pousr]_[\w-]{20,}|AIza[\w-]{25,})/g,'[已隐藏]').replace(/((?:authorization|password|passwd|secret|token|api[_-]?key)\s*[:=]\s*(?:bearer\s+)?)[^\s,;]+/gi,'$1[已隐藏]')}
-export type Config={mcp:Record<string,Command>;plugin:Record<string,Command>}
-export async function toolConfig(root:string):Promise<Config>{
-  const config:Config={mcp:Object.create(null),plugin:Object.create(null)}
-  const data=JSON.parse(await read(root,'.kinoweft/tools.json'));check(isData(data),'工具配置格式错误')
+export function configuredTools(data:Data){
+  const configured:string[]=[]
   for(const kind of ['mcp','plugin'] as const){
-    const map=data[kind]??(kind==='mcp'?data.mcpServers:undefined)
-    if(!isData(map))continue
-    for(const [name,value] of Object.entries(map))if(isData(value)&&/^[\w.-]{1,80}$/.test(name))config[kind][name]=parseCommand(value)
+    const map=data[kind]===undefined&&kind==='mcp'?data.mcpServers:data[kind]
+    if(map===undefined)continue
+    check(isData(map),'外部工具配置应为对象')
+    for(const [name,value] of Object.entries(map)){
+      check(isData(value)&&/^[\w.-]{1,80}$/.test(name),'工具配置名称或格式无效')
+      parseCommand(value)
+      configured.push(kind+':'+name)
+    }
   }
-  return config
+  return configured
 }
 export const cliFile=process.platform==='win32'?'kinoweft-cli.exe':'kinoweft-cli'
 export const bundledCli=(dir:string)=>join(dir,'bin',`${process.platform}-${process.arch}`,cliFile)

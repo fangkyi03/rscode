@@ -179,18 +179,23 @@ export function brand(dir) {
       const raw = node.getText(ast)
       // Exclude protocol messages, instructions, account identities and third-party product names.
       if ((node.pos >= 637000 && node.pos <= 736000) || (node.pos >= 1458000 && node.pos < 1462000)) return
+      // Only change display copy. Lowercase tokens are also used for CSS variables,
+      // storage, selectors, filenames, transport identifiers and provider URLs.
+      if (/https?:|^['"`]claude\.ai(?:[/'"`]|$)/i.test(raw)) return
       const text = raw
         .replace('Edit CLAUDE.md files', '编辑工作区指令文件')
+        .replace('Create ./CLAUDE.md', '创建 ./AGENTS.md')
+        .replace('a CLAUDE.md file', 'an AGENTS.md file')
+        .replace(/\bCLAUDE\.md\b/g, 'AGENTS.md')
         .replace('Auto-memory', '本会话附带项目记忆')
         .replace(/all edits and deletes this session/g, 'ordinary edits this session')
         .replace(
           'Edits and deletes project files without asking',
           'Allows ordinary edits. Deletions and protected files still require approval',
         )
-        .replace(/\bClaude(?: |\\u00a0)Code\b/gi, 'KinoWeft')
-        .replace(/\bClaude\b/gi, 'KinoWeft')
-        .replace(/\bAnthropic\b/gi, 'KinoWeft')
-        .replace(/claude\.ai/gi, 'kino-weft.local')
+        .replace(/\bclaude\.ai(?:\/(?:design|code))?\b/g, 'KinoWeft')
+        .replace(/\bClaude(?: |\\u00a0)Code\b/g, 'KinoWeft')
+        .replace(/\b(?:Claude|Anthropic)\b(?![-.][\w])/g, 'KinoWeft')
       if (raw !== text) replace(node, text)
     }
     ts.forEachChild(node, visit)

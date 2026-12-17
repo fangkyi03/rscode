@@ -1,3 +1,4 @@
+import {enabledTools,setToolEnabled} from './external.ts'
 import {adjacentSession,sessionIndex,type SessionOperation} from './sessions.ts'
 import {permissionRules} from './permissions.ts'
 import {SessionTree} from './session-tree.ts'
@@ -173,7 +174,9 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
     if(id!==this.refreshId||this.disposed)return
     this.cloudError=cloud.status==='rejected'?err(cloud.reason):''
     this.models=cloud.status==='fulfilled'?cloud.value:[]
+    for(const run of this.active.values())run.inspection.reset()
     if(extra.status==='fulfilled'){this.project=extra.value.project;this.skills=this.project.info.skills.filter(d=>!d.userOnly).map(d=>d.name);this.configured=extra.value.configured}
+    else{this.project={info:{...emptyProject(),configError:'读取工作区配置失败，请重新扫描。'},hooks:[]};this.skills=[];this.configured=[]}
     this.loading=false
     this.updateCatalog()
   }
@@ -214,8 +217,8 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
   private push(f:Frame){
     if(!f.ready||f.gone||this.disposed)return
     const r=f.run,s=r.session,auto=this.automatic(r),latest=s.entries.findLast(e=>e.usage)?.usage
-    const state:PublicState={auth:this.auth,localLogin:this.transport.gateway.localLogin,project:this.project.info,memory:this.trusted?this.memory:'',usingMemory:r.usingMemory,rules:r.rules.map(a=>a.label),todos:r.todos,hookEnabled:r.hookEnabled,cliReady:this.cliReady,scope:this.history.scope,workspace:path.basename(this.root),trusted:this.trusted,models:this.models,catalogVersion:this.catalogVersion,loading:this.loading,authBusy:!!this.login,profile:this.profile,session:summary(s),effort:s.effort,...messagePage(s.entries,f.at),scrollToBottomOnSend:setting('scrollToBottomOnSend',true),contextUsageThreshold:setting('contextUsageThreshold',50),showMessageTimestamps:setting('showMessageTimestamps',true),pinPrompt:setting('pinPrompt',true),useCtrlEnterToSend:setting('useCtrlEnterToSend',false),escapeStopsGeneration:setting('escapeStopsGeneration',true),enableNewConversationShortcut:setting('enableNewConversationShortcut',false),enableReopenClosedSessionShortcut:setting('enableReopenClosedSessionShortcut',true),total:s.entries.length,activity:r.activity,phase:r.phase,stream:r.stream,streamModel:r.streamModel,changes:r.changes,pending:r.pending?{...r.pending,proposal:undefined}:undefined,plan:r.session.plan,queuePaused:r.queuePaused,queue:r.queue.map(q=>({id:q.id,text:q.prompt.text,mode:q.prompt.mode,model:q.prompt.model,effort:q.prompt.effort,labels:q.prompt.attachments.map(a=>a.label)})),automatic:auto?chip(auto):undefined,attachments:r.attachments.map(chip),usage:sessionUsage(s.entries),estimated:latest?latest.input_tokens+latest.output_tokens:estimate(r.stream),error:r.error,notice:r.notice,recent:!s.entries.length&&this.profile?this.history.search('',false,0,6).map(m=>({...m,running:this.active.get(m.id)?.running,pending:!!(this.active.get(m.id)?.pending||this.active.get(m.id)?.session.plan||m.pending)})):[],jobs:[...this.delegation.list(s.id),...this.jobs.list(s.id)],toolNames:this.configured,skillNames:this.project.info.skills.map(v=>v.name),sideThread:r.sideThread,isTab:!!f.panel,focusMode:this.focusMode,attachOpenFile:setting('attachOpenFile',true),attachSelection:setting('attachSelection',true),readApproved:r.readApproved,cloudError:this.cloudError}
-    state.permissionRules=permissionRules({trusted:this.trusted,cliReady:this.cliReady,tools:!!r.model?.tools,mode:s.mode,readApproved:r.readApproved,external:!!this.configured.length,blockCommands:s.blockCommands})
+    const state:PublicState={auth:this.auth,localLogin:this.transport.gateway.localLogin,project:this.project.info,memory:this.trusted?this.memory:'',usingMemory:r.usingMemory,rules:r.rules.map(a=>a.label),todos:r.todos,hookEnabled:r.hookEnabled,cliReady:this.cliReady,scope:this.history.scope,workspace:path.basename(this.root),trusted:this.trusted,models:this.models,catalogVersion:this.catalogVersion,loading:this.loading,authBusy:!!this.login,profile:this.profile,session:summary(s),effort:s.effort,...messagePage(s.entries,f.at),scrollToBottomOnSend:setting('scrollToBottomOnSend',true),contextUsageThreshold:setting('contextUsageThreshold',50),showMessageTimestamps:setting('showMessageTimestamps',true),pinPrompt:setting('pinPrompt',true),useCtrlEnterToSend:setting('useCtrlEnterToSend',false),escapeStopsGeneration:setting('escapeStopsGeneration',true),enableNewConversationShortcut:setting('enableNewConversationShortcut',false),enableReopenClosedSessionShortcut:setting('enableReopenClosedSessionShortcut',true),total:s.entries.length,activity:r.activity,phase:r.phase,stream:r.stream,streamModel:r.streamModel,changes:r.changes,pending:r.pending?{...r.pending,proposal:undefined}:undefined,plan:r.session.plan,queuePaused:r.queuePaused,queue:r.queue.map(q=>({id:q.id,text:q.prompt.text,mode:q.prompt.mode,model:q.prompt.model,effort:q.prompt.effort,labels:q.prompt.attachments.map(a=>a.label)})),automatic:auto?chip(auto):undefined,attachments:r.attachments.map(chip),usage:sessionUsage(s.entries),estimated:latest?latest.input_tokens+latest.output_tokens:estimate(r.stream),error:r.error,notice:r.notice,recent:!s.entries.length&&this.profile?this.history.search('',false,0,6).map(m=>({...m,running:this.active.get(m.id)?.running,pending:!!(this.active.get(m.id)?.pending||this.active.get(m.id)?.session.plan||m.pending)})):[],jobs:[...this.delegation.list(s.id),...this.jobs.list(s.id)],toolNames:this.configured,toolCheck:r.inspection.state,skillNames:this.project.info.skills.map(v=>v.name),sideThread:r.sideThread,isTab:!!f.panel,focusMode:this.focusMode,attachOpenFile:setting('attachOpenFile',true),attachSelection:setting('attachSelection',true),readApproved:r.readApproved,cloudError:this.cloudError}
+    state.permissionRules=permissionRules({trusted:this.trusted,cliReady:this.cliReady,tools:!!r.model?.tools,mode:s.mode,readApproved:r.readApproved,external:!!enabledTools(s,this.configured).length||!!s.blockCommands&&!!this.configured.length,blockCommands:s.blockCommands})
     if(this.trusted)state.workspaceRoot=this.root
     if(f.panel)f.panel.title=s.title||'KinoWeft Chat'
     this.post(f,{type:'state',state})
@@ -789,9 +792,26 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
         check(m.value==='default'||m.value==='concise'||m.value==='explanatory','无效的输出风格');s.outputStyle=m.value
         if(s.revision&&!r.running)r.save();else r.notify();break
       }
+      case 'toolEnabled':{
+        this.guard();this.ensureIdle(r);check(typeof m.value==='boolean','开关状态无效')
+        setToolEnabled(s,this.configured,id,m.value);r.inspection.reset()
+        if(s.revision)r.save();else r.notify();break
+      }
+      case 'stopInspection':{
+        if(r.inspection.state?.key===id){r.inspection.reset();r.notify()}
+        break
+      }
+      case 'inspectTool':{
+        this.ensureIdle(r);check(this.cliReady,'未安装当前平台的 KinoWeft CLI')
+        await r.inspection.inspect(s,id,this,()=>r.notify(),async command=>{
+          const detail=`${command}\n\n工作目录 ${this.root}\n此进程可访问网络和工作区外文件。只请求工具列表，结果不会发给模型。`
+          const ok=await vscode.window.showWarningMessage(`启动 MCP 服务 ${id.slice(4)} 并检查工具？`,{modal:true,detail},'启动并检查')
+          return ok==='启动并检查'&&!f.gone&&f.run===r&&this.active.get(s.id)===r
+        });break
+      }
       case 'blockCommands':{
         this.guard();this.ensureIdle(r);check(typeof m.value==='boolean','无效的执行限制');s.blockCommands=m.value
-        if(s.blockCommands)r.hookEnabled=false
+        if(s.blockCommands){r.hookEnabled=false;r.inspection.reset()}
         if(s.revision)r.save();else r.notify();break
       }
       case 'export':{const u=await vscode.window.showSaveDialog({title:'导出会话',filters:{Markdown:['md']},defaultUri:vscode.Uri.file(path.join(this.root||this.ctx.globalStorageUri.fsPath,'KinoWeft.md'))});if(u)await vscode.workspace.fs.writeFile(u,Buffer.from(exportText(s)));break}

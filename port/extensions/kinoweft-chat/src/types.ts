@@ -24,7 +24,8 @@ export type PlanReview={id:string;comments:PlanComment[]}
 export type RewindPoint={id:string;text:string;time:number}
 export type RewindPreview={checkpoint:string;canRewind:boolean;filesChanged:string[];insertions:number;deletions:number}
 export type RewindAction='fork'|'both'|'session'|'code'
-export type Session={outputStyle?:'default'|'concise'|'explanatory';blockCommands?:boolean;plan?:PlanReview;id:string; title:string; parent?:string; updated:number; model:string; mode:Mode; effort:Effort; archived:boolean; revision:number; entries:Entry[]; group?:string; pinned?:boolean}
+export type ToolCheck={key:string;status:'checking'|'ready'|'failed';tools?:{name:string;description:string}[];reason?:string}
+export type Session={disabledTools?:string[];outputStyle?:'default'|'concise'|'explanatory';blockCommands?:boolean;plan?:PlanReview;id:string; title:string; parent?:string; updated:number; model:string; mode:Mode; effort:Effort; archived:boolean; revision:number; entries:Entry[]; group?:string; pinned?:boolean}
 export type Summary=Omit<Session,'entries'|'revision'|'effort'|'plan'> & {open?:boolean;unread?:boolean;running?:boolean;pending?:boolean;count?:number}
 export type Row=Omit<Entry,'message'> & {role:Message['role'];text:string;tool?:string;calls?:string[]}
 export type Edit={id:string;session:string;turn:string;path:string;before:string|null;after:string|null;mode?:number;state:'pending'|'applied'|'reverted';time:number}
@@ -45,7 +46,7 @@ export type PublicState={
   auth?:AuthState;localLogin?:boolean;
   scope:string;workspace:string;trusted:boolean;profile?:Profile;models:Model[];catalogVersion?:number;loading?:boolean;authBusy?:boolean;
   session:Summary;effort:Effort;rows:Row[];total:number;phase:Phase;activity?:string;plan?:PlanReview;queuePaused?:boolean;queue:{id:string;text:string;labels:string[];model?:string;mode?:Mode;effort?:Effort}[];changes:Change[];pending?:Approval;
-  attachments:Chip[];automatic?:Chip;usage?:SessionUsage;estimated:number;error?:string;notice?:string;recent:Summary[];jobs:Job[];toolNames:string[];skillNames:string[];
+  attachments:Chip[];automatic?:Chip;usage?:SessionUsage;estimated:number;error?:string;notice?:string;recent:Summary[];jobs:Job[];toolNames:string[];toolCheck?:ToolCheck;skillNames:string[];
   project?:ProjectInfo;memory?:string;usingMemory?:boolean;rules?:string[];todos?:Todo[];hookEnabled?:boolean;cliReady?:boolean;sideThread?:SideExchange[];stream?:string;streamModel?:string;isTab:boolean;focusMode:boolean;attachOpenFile:boolean;attachSelection:boolean;readApproved:boolean;cloudError?:string;
 }
 export type Action={type:string;session?:string;[key:string]:unknown}
