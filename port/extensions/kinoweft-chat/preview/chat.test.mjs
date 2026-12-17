@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { test } from 'node:test'
+import { after, test } from 'node:test'
 import { chromium } from 'playwright'
 
 const dist = join(import.meta.dirname, '../.cache/local/dist')
@@ -23,10 +23,14 @@ const initial = {
   toolNames: [],
 }
 
+let browser
+after(() => browser?.close())
+
 async function panel(t, width) {
-  const browser = await chromium.launch({ channel: process.env.CHROME_CHANNEL || 'chrome' })
-  t.after(() => browser.close())
-  const page = await browser.newPage({ viewport: { width, height: 720 } })
+  browser ??= await chromium.launch({ channel: process.env.CHROME_CHANNEL || 'chrome', headless: true })
+  const context = await browser.newContext({ viewport: { width, height: 720 } })
+  t.after(() => context.close())
+  const page = await context.newPage()
   const errors = []
   page.on('pageerror', (e) => errors.push(e.message))
   t.after(() => assert.deepEqual(errors, []))
