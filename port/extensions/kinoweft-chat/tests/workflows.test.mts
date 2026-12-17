@@ -74,6 +74,7 @@ test('an edit opens the native proposal before disk writes, rejection includes f
  let first=true;const {run,previews,requests,root}=setup(t,async()=>first?(first=false,edit('mod.txt','new')):result())
  writeFileSync(join(root,'mod.txt'),'old');const task=run.submit(prompt('update'));run.submit(prompt('queued'))
  await until(()=>!!run.pending);const p=run.pending!
+ assert.throws(()=>run.sendQueuedNow(run.queue[0].id),/审批/)
  assert.equal(readFileSync(join(root,'mod.txt'),'utf8'),'old');assert.equal(p.kind,'edit');assert.deepEqual(previews,[p.id]);assert.equal(p.proposal?.after,'new')
  assert.throws(()=>run.choose('stale',{approved:true}),/已结束/);run.choose(p.id,{approved:false,note:'保留原内容'});await task
  assert.equal(readFileSync(join(root,'mod.txt'),'utf8'),'old');assert.match(requests[1].messages.at(-1)!.content,/保留原内容/);assert.equal(requests.length,2);assert.ok(run.queuePaused)
@@ -340,4 +341,21 @@ test('manual MCP inspection uses one approved CLI process for every page, reject
  writeFileSync(config,JSON.stringify({mcp:{broken:{args:['private argument']}}}))
  const bad=await discoverProject(root);assert.match(bad.info.configError||'',/配置无效/);assert.deepEqual(bad.configured,[])
  assert.doesNotMatch(JSON.stringify(bad),/private argument/)
+})
+
+test('send now waits for the interrupted turn and drains the original queue exactly once',async t=>{
+ let calls=0
+ const {run,requests}=setup(t,async(_request,signal)=>{
+   if(calls++)return result()
+   await new Promise<void>(resolve=>signal.addEventListener('abort',()=>resolve(),{once:true}))
+   signal.throwIfAborted();return result()
+ })
+ const current=run.submit(prompt('running'));await until(()=>requests.length===1)
+ const first={...prompt('first'),messageId:crypto.randomUUID()}
+ run.submit(first);assert.throws(()=>run.submit(first),/已排队/)
+ run.submit(prompt('second'));assert.throws(()=>run.sendQueuedNow('missing'),/已发送或移除/)
+ run.sendQueuedNow(first.messageId);assert.throws(()=>run.sendQueuedNow(first.messageId),/等待停止/)
+ await current;await until(()=>!run.running)
+ assert.equal(run.error,'');assert.equal(run.queue.length,0)
+ assert.deepEqual(requests.map(r=>r.messages.at(-1)?.content),['running','first','second'])
 })

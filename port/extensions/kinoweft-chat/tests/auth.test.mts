@@ -102,3 +102,14 @@ test('the local callback renders an offline branded page without echoing authori
   assert.doesNotMatch(body,/\{\{\w+\}\}|https?:\/\//)
  }finally{clearTimeout(timer)}
 })
+
+test('offline refresh reports a network failure and preserves the existing device',async t=>{
+ const home=temporary(t),server=createServer()
+ server.listen(0,'127.0.0.1');await once(server,'listening')
+ const origin=`http://127.0.0.1:${(server.address() as any).port}`,account=credential(origin)
+ server.close();await once(server,'close');account.data.expires_at=1
+ const {device}=await bridge(home,{op:'adopt',origin,credential:account.data,expected:null})
+ assert.ok(device)
+ assert.deepEqual(await bridge(home,{op:'sign',origin,expected:device,method:'GET',path:'/api/v1/me',digest:hash('')}),{error:'gateway_unavailable'})
+ assert.deepEqual(await bridge(home,{op:'status',origin}),{device})
+})

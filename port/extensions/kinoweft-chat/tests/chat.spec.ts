@@ -662,3 +662,21 @@ test('width and working labels follow live native preferences without losing the
  await state(page,{phase:'stopping',spinnerVerbs:{mode:'replace',verbs:['整理线索']}})
  await expect(page.locator('.working')).toHaveText('正在停止')
 })
+
+test('retrying an offline login preserves the device and never starts OAuth',async({page})=>{
+ await setup(page)
+ await state(page,{scope:'guest',profile:undefined,auth:{stage:'offline',error:'暂时无法连接后台'}})
+ await page.getByRole('button',{name:'重新连接'}).click()
+ expect(await actions(page,'retryLogin')).toHaveLength(1);expect(await actions(page,'login')).toHaveLength(0)
+ await state(page,{auth:{stage:'signedIn'}});await expect(page.getByLabel('聊天输入框')).toBeVisible()
+})
+
+test('send now passes the queued id and stays disabled during approval',async({page})=>{
+ await setup(page)
+ const queue=[{id:'later',text:'question',mode:'agent' as const,model:'cloud:catalog-0',effort:'low' as const,labels:[]}]
+ await state(page,{phase:'thinking',queue})
+ await page.getByLabel('1 条排队消息').click()
+ await page.getByLabel('立即发送',{exact:true}).click()
+ expect((await actions(page,'sendQueuedNow')).at(-1)?.id).toBe('later')
+ await state(page,{phase:'stopping',queue});await expect(page.getByLabel('立即发送',{exact:true})).toBeDisabled()
+})

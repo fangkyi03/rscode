@@ -28,7 +28,7 @@ export function configuredTools(data:Data){
 }
 export const cliFile=process.platform==='win32'?'kinoweft-cli.exe':'kinoweft-cli'
 export const bundledCli=(dir:string)=>join(dir,'bin',`${process.platform}-${process.arch}`,cliFile)
-type Invocation={exit?:(code:number|null)=>void;root:string;session:string;mode:Mode;signal:AbortSignal;name:string;args:Data;notify:()=>void;confirm:(proposal:Data)=>Promise<{partial?:string; title?:string}>;restore?:boolean}
+type Invocation={toolUseId?:string;exit?:(code:number|null)=>void;root:string;session:string;mode:Mode;signal:AbortSignal;name:string;args:Data;notify:()=>void;confirm:(proposal:Data)=>Promise<{partial?:string; title?:string}>;restore?:boolean}
 export function cliEnv(){const env:NodeJS.ProcessEnv={};for(const key of ['PATH','HOME','USER','SHELL','TMPDIR','TEMP','TMP','LANG','LC_ALL','SystemRoot','WINDIR','USERPROFILE','PATHEXT','APPDATA','LOCALAPPDATA'])if(process.env[key])env[key]=process.env[key];return env}
 // The executable is resolved exclusively from the installed extension. A workspace must never be able to replace it via PATH or settings.
 export class Jobs {
@@ -37,7 +37,7 @@ export class Jobs {
   private active=new Map<string,{session:string;cancel:()=>void}>()
   constructor(cli=''){this.cli=cli}
   available(){try{if(!isAbsolute(this.cli)||!lstatSync(this.cli).isFile())return false;accessSync(this.cli,constants.X_OK);return true}catch{return false}}
-  list(session:string){return [...this.tasks.values()].filter(t=>t.session===session).map(t=>({...t.job,output:t.job.output.slice(-16000)})).reverse()}
+  list(session:string){return [...this.tasks.values()].filter(t=>t.session===session).map(t=>({...t.job,truncated:t.job.truncated||t.job.output.length>16000,output:t.job.output.slice(-16000)})).reverse()}
   detach(id:string,session:string){const t=this.tasks.get(id);if(!t?.job.canDetach||t.session!==session)return false;t.detach();return true}
   stop(id?:string,session?:string){for(const [key,op] of this.active)if((!session||op.session===session)&&(!id||key===id))op.cancel()}
   invoke(input:Invocation):Promise<string>{
@@ -78,7 +78,7 @@ export class Jobs {
         check(authorized,'本地工具在审批之前返回数据')
         if(m.type==='started'){
           check(!job&&['run_command','plugin'].includes(name),'命令状态不正确')
-          job={id,title:redact(title),state:'running',started:Date.now(),output:''}
+          job={id,toolUseId:input.toolUseId,title:redact(title),state:'running',started:Date.now(),output:''}
           if(this.tasks.size>=32)for(const [key,t] of this.tasks)if(t.job.state!=='running'){this.tasks.delete(key);break}
           job.canDetach=name==='run_command'&&!input.exit&&!background
           const detach=()=>{
@@ -90,11 +90,11 @@ export class Jobs {
           this.tasks.set(id,{job,session,cancel:stop,detach});notify()
           if(background)detach()
         }else if(m.type==='output'){
-          check(job&&typeof m.tail==='string','命令输出无效');job.output=redact(m.tail.slice(-16000));notify()
+          check(job&&typeof m.tail==='string','命令输出无效');job.totalBytes=typeof m.totalBytes==='number'?m.totalBytes:Buffer.byteLength(m.tail);job.truncated=m.truncated===true||m.tail.length>16000;job.output=redact(m.tail.slice(-16000));notify()
         }else{
           check(m.type==='result'&&isData(m.data)&&typeof m.data.result==='string','未知的本地 CLI 消息')
           const result=redact(m.data.result)
-          if(job){input.exit?.(typeof m.data.exit==='number'?m.data.exit:null);job.state=m.data.success?'done':'failed';job.output=result.slice(-24000);done(undefined,`任务 ${id} · ${job.state} · 退出码 ${m.data.exit??'—'}\n${job.output}`)}else done(undefined,result)
+          if(job){input.exit?.(typeof m.data.exit==='number'?m.data.exit:null);job.state=m.data.success?'done':'failed';job.totalBytes=typeof m.data.totalBytes==='number'?m.data.totalBytes:Buffer.byteLength(result);job.truncated=m.data.truncated===true||result.length>24000;job.output=result.slice(-24000);done(undefined,`任务 ${id} · ${job.state} · 退出码 ${m.data.exit??'—'}\n${job.output}`)}else done(undefined,result)
         }
       }
       lines.on('line',value=>{void line(value).catch(fail)});child.stdin.write(request)

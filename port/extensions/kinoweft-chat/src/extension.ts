@@ -12,7 +12,7 @@ import {definitionAttachment,emptyProject,projectRule,type Catalog} from './proj
 import {Gateway,type LoginHandle} from './auth.ts'
 import {DeviceBridge,LoginError,watchLogin} from './credentials.ts'
 import type {AuthState} from './types.ts'
-import {History,sessionBookmarks,bookmarkedResponses,branch,forkAt,compact,exportText,newSession,rewindPoints,previousQuestion,adjacentPrompt,messagePage,findMessages,scopeKey,summary} from './history.ts'
+import {History,sessionBookmarks,bookmarkedResponses,branch,forkAt,compact,exportText,newSession,rewindPoints,previousQuestion,adjacentPrompt,messagePage,olderMessagePage,findMessages,scopeKey,summary} from './history.ts'
 import {referenceName,hasReference} from './references.ts'
 import {Network} from './protocol.ts'
 import {Editor,chip,setting} from './editor.ts'
@@ -268,7 +268,7 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
     if(!this.delegation.isChild(r.session.id)){
       const agents=this.project.info.agents.filter(a=>!a.userOnly&&(!a.edits||env.mode!=='plan'))
       env.agents=agents.map(a=>`${a.name} (${a.description})`)
-      env.delegate=args=>this.delegation.start(r,env,args,this.models,agents,s=>this.create(s))
+      env.delegate=(args,toolUseId)=>this.delegation.start(r,env,args,this.models,agents,s=>this.create(s),toolUseId)
     }
   }
   broadcast(){this.tree?.refresh();for(const f of this.frames)this.push(f)}
@@ -581,7 +581,19 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
     const attachments=[...r.attachments.filter(a=>!a.reference||hasReference(text,a.reference)),...r.rules]
     if(KINOWEFT_LOCAL_PREVIEW&&Array.isArray(m.mentions)&&m.mentions.length){
       const signal=this.lifetime.signal,model=s.model
-      const files=await pickedFiles(text,m.mentions,attachments,name=>this.bridge.attach(name,signal))
+      const terminals=new Set(m.mentions.filter((key):key is string=>typeof key==='string'&&key.startsWith('terminal:')))
+      check(m.mentions.length<=128&&terminals.size<=3,'引用的上下文过多')
+      for(const key of terminals){
+        if(!hasReference(text,referenceName(key)))continue
+        const name=required(key.slice(9),200)
+        check((await this.bridge.matches(key,signal)).includes(key),'该终端已关闭或无输出')
+        const body=this.editor('terminal_output',name)
+        check(await vscode.window.showWarningMessage('终端中可能含有敏感信息。确认将这段输出附加到问题？',{modal:true,detail:body},'添加')==='添加','未添加终端内容')
+        signal.throwIfAborted();this.guard();check(!f.gone&&f.run===r&&this.active.get(s.id)===r,'会话已切换')
+        check(attachments.length<12,'最多添加 12 个附件')
+        attachments.push({id:randomUUID(),kind:'terminal',label:key,body})
+      }
+      const files=await pickedFiles(text,m.mentions.filter(key=>!terminals.has(key)),attachments,name=>this.bridge.attach(name,signal))
       signal.throwIfAborted();check(!f.gone&&f.run===r&&this.active.get(s.id)===r&&s.model===model,'会话或模型已切换，请重新发送')
       attachments.push(...files)
     }
@@ -603,7 +615,7 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
     if(m.type==='focused'){f.focused=!!m.value;if(f.focused)this.markRead(f);return}
     const r=f.run,s=r.session,id=typeof m.id==='string'?m.id:'',item=()=>{const e=s.entries.find(e=>e.id===id);check(e,'消息不存在');return e}
     check(f.ready&&m.session===s.id,'会话已切换，请重试')
-    if(!this.profile||this.auth.stage!=='signedIn')check(['screen','login','copyLogin','reopenLogin','completeLogin','cancelLogin'].includes(m.type),'请先完成登录')
+    if(!this.profile||this.auth.stage!=='signedIn')check(['screen','login','retryLogin','copyLogin','reopenLogin','completeLogin','cancelLogin'].includes(m.type),'请先完成登录')
     switch(m.type){
       case 'screen':f.showingHistory=m.name==='history';break
       case 'new':this.show(f,this.create(newSession(s.model,setting<Mode>('defaultMode','agent'))));break
@@ -614,6 +626,13 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
         if(target.run!==r&&this.active.get(s.id)===r)this.show(target,r)
         break
       }
+      case 'searchSessions':return this.history.matchingSessions(required(m.query,512))
+      case 'olderMessages':
+        check(KINOWEFT_LOCAL_PREVIEW&&m.panelRequest&&id===s.id,'会话已切换，请重试')
+        return olderMessagePage(s.entries,required(m.before,128))
+      case 'subagentTranscript':
+        check(KINOWEFT_LOCAL_PREVIEW&&m.panelRequest,'无效的会话请求')
+        return this.delegation.transcript(s.id,id)
       case 'history':{
         if(KINOWEFT_LOCAL_PREVIEW&&m.request==='panel'){
           const index=sessionIndex(this.history.search('',false,0,-1),this.history.search('',true,0,-1),this.history.groups())
@@ -696,6 +715,7 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
       case 'clearSide':r.stopSide(true);break
       case 'send':await this.send(f,m);break
       case 'stop':r.stop();break
+      case 'sendQueuedNow':r.sendQueuedNow(id);break
       case 'dequeue':r.removeQueued(id);break
       case 'pauseQueue':r.pauseQueue();break
       case 'editQueued':check(typeof m.text==='string','无效消息');r.editQueued(id,m.text);break
@@ -741,7 +761,11 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
         this.broadcast();break
       }
       case 'undo':await r.undo(id||undefined,typeof m.turn==='string'?m.turn:undefined);break
-      case 'stopJob':if(!this.delegation.stop(id,s.id))this.jobs.stop(id,s.id);break
+      case 'stopJob':{
+        check(id&&[...this.delegation.list(s.id),...this.jobs.list(s.id)].some(j=>j.id===id&&j.state==='running'),'任务已结束或不存在')
+        if(!this.delegation.stop(id,s.id))this.jobs.stop(id,s.id)
+        break
+      }
       case 'detachJob':check(this.delegation.detach(id,s.id)||this.jobs.detach(id,s.id),'任务已结束或已在后台运行');break
       case 'rule':{
         this.guard();const file=required(m.path);const idx=r.rules.findIndex(a=>a.path===file)
@@ -775,7 +799,14 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
         const p=required(m.path);const info=this.project.info;check(info.rules.includes(p)||[...info.agents,...info.commands,...info.skills].some(d=>d.path===p),'未找到项目定义');await this.bridge.openFile(p);break
       }
       case 'editorFocus':await this.focusEditor();break
-      case 'newTab':await this.tab();break
+      case 'newTab':{
+        const run=id?this.get(id):undefined
+        check(!run?.session.archived,'请先恢复已归档的会话')
+        const target=await this.tab(run)
+        if(typeof m.text==='string'&&m.text.trim()&&!target.gone&&this.active.get(target.run.session.id)===target.run)
+          this.post(target,{type:'draft',session:target.run.session.id,text:required(m.text,200000)})
+        break
+      }
       case 'closeView':if(f.panel)f.panel.dispose();else await vscode.commands.executeCommand('workbench.action.closeAuxiliaryBar');break
       case 'findMessages':{
         const offset=typeof m.offset==='number'&&Number.isSafeInteger(m.offset)&&m.offset>0?m.offset:0
@@ -868,6 +899,7 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
       }
       case 'removeComment':r.removeComment(id,required(m.comment));break
       case 'toolsConfig':await this.bridge.config();break
+      case 'retryLogin':if(!this.profile&&this.auth.stage==='offline'&&!this.login)await this.changeScope(false);break
       case 'login':await this.signIn(f);break
       case 'cancelLogin':case 'copyLogin':case 'reopenLogin':case 'completeLogin':{
         const handle=this.handleLogin

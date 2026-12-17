@@ -4,7 +4,7 @@ import {check,required,type Data,type Call,type Mode,type Edit,type Tool,type Jo
 import {reviewEdit, diffText,type Approve} from './files.ts'
 import {Jobs,parseCommand,showCommand} from './processes.ts'
 import type {History} from './history.ts'
-export type Environment={saveTarget?:(file:string,signal:AbortSignal)=>Promise<void>;blockCommands?:boolean;acceptEdits?:()=>boolean;transport?:import('./protocol.ts').Transport;modelKey?:string;hooks?:Hook[];agents?:string[];delegate?:(a:Data)=>Promise<string>;children?:()=>Job[];stopTask?:(id:string)=>boolean;tasks?:(items:Todo[])=>void;currentTasks?:()=>Todo[];root:string;history:History;jobs:Jobs;session:string;turn:string;mode:Mode;signal:AbortSignal;approve:Approve;guard:(file?:string)=>void;notify:()=>void;readApproved:()=>boolean;editor:(kind:string,path?:string)=>string;skills:string[];configured:string[]}
+export type Environment={saveTarget?:(file:string,signal:AbortSignal)=>Promise<void>;blockCommands?:boolean;acceptEdits?:()=>boolean;transport?:import('./protocol.ts').Transport;modelKey?:string;hooks?:Hook[];agents?:string[];delegate?:(a:Data,toolUseId:string)=>Promise<string>;children?:()=>Job[];stopTask?:(id:string)=>boolean;tasks?:(items:Todo[])=>void;currentTasks?:()=>Todo[];root:string;history:History;jobs:Jobs;session:string;turn:string;mode:Mode;signal:AbortSignal;approve:Approve;guard:(file?:string)=>void;notify:()=>void;readApproved:()=>boolean;editor:(kind:string,path?:string)=>string;skills:string[];configured:string[]}
 const schemas:Record<string,[string,string[]]>={
   read_file:['Read text from a workspace file. Optional 1-based start and end lines.',['path','start?','end?']],
   list_files:['List workspace files and folders. Use . for the workspace root.',['path']],
@@ -44,7 +44,7 @@ export async function invoke(c:Call,env:Environment):Promise<{result:string;diff
   if(name==='update_tasks'){
     const items=taskPlan(a);env.tasks!(items);return {result:`已更新 ${items.length} 项任务`}
   }
-  if(name==='delegate')return {result:await env.delegate!(a)}
+  if(name==='delegate')return {result:await env.delegate!(a,c.id)}
   if(name==='task_stop'){
     const taskId=arg('id');check([...env.jobs.list(env.session),...env.children?.()??[]].some(j=>j.id===taskId&&j.state==='running'),'当前任务未运行')
     const d=await approve({id,kind:'command',title:'停止任务',detail:taskId});check(d.approved,'已取消停止任务')
@@ -72,7 +72,7 @@ export async function invoke(c:Call,env:Environment):Promise<{result:string;diff
     signal.throwIfAborted();guard(file)
   }
   let staged:Edit|undefined,partial=false
-  const result=await env.jobs.invoke({root,mode,signal,session:env.session,name,args:a,notify:env.notify,confirm:async proposal=>{
+  const result=await env.jobs.invoke({root,mode,signal,session:env.session,toolUseId:c.id,name,args:a,notify:env.notify,confirm:async proposal=>{
     guard();signal.throwIfAborted()
     if(reads.has(name)){
       check(proposal.kind==='read','工具请求不匹配')

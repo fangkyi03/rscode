@@ -125,3 +125,40 @@ test('bookmark writes are idempotent, scoped, revision checked and preserve rece
  db.bookmark(s,'assistant',false);assert.deepEqual(sessionBookmarks(db.load(s.id)),[])
  assert.deepEqual(bookmarkedResponses(s,['assistant']),{})
 })
+
+test('body search finds visible conversation text across archives without indexing tool or attachment payloads',t=>{
+ const {db,other,items:[a,b,c]}=fixture(t)
+ for(const s of [a,b,c]){
+   s.entries.push({id:'prompt',time:1,mode:'agent',model:'x',modelName:'X',turn:'t',prompt:'查看配置',message:{role:'user',content:'查看配置\nsecret attachment'}})
+   s.entries.push({id:'tool',time:2,mode:'agent',model:'x',modelName:'X',turn:'t',message:{role:'tool',content:'secret output'}})
+   s.entries.push({id:'reply',time:3,mode:'agent',model:'x',modelName:'X',turn:'t',message:{role:'assistant',content:'A'.repeat(500)+'Matching body details'+'B'.repeat(500)}})
+   s.archived=s===b;db.save(s)
+ }
+ assert.equal(db.search('matching body',false,0,1).length,1)
+ assert.equal(db.search('matching body',false,1,1).length,1)
+ assert.equal(db.search('matching body',true)[0].id,b.id)
+ assert.equal(db.matchingSessions('查看配置').length,3)
+ for(const row of db.matchingSessions('matching body')){
+   assert.match(row.line!,/Matching body/);assert.ok(row.line!.length<150);assert.deepEqual(Object.keys(row),['id','line'])
+ }
+ assert.deepEqual(db.search('secret'),[]);assert.deepEqual(db.matchingSessions('secret'),[])
+ assert.deepEqual(other.matchingSessions('matching body'),[]);assert.deepEqual(db.matchingSessions(''),[])
+})
+
+test('older transcript pages use the Claude Code cursor and preserve ordering',async()=>{
+ const {olderMessagePage}=await import('../src/history.ts')
+ const meta={time:1,model:'x',modelName:'X',turn:'t',mode:'agent' as const}
+ const entries:import('../src/types.ts').Entry[]=Array.from({length:125},(_,i)=>({...meta,id:`m${i}`,message:{role:i%3===0?'user':'assistant',content:`message ${i}`}}))
+ entries[42].prompt='visible question';entries[42].message.content='hidden attachment'
+ const page=olderMessagePage(entries,'m100')
+ assert.equal(page.rows.length,60)
+ assert.equal(page.rows[0].id,'m40')
+ assert.equal(page.rows.at(-1)?.id,'m99')
+ assert.deepEqual(page.older,{before:'m40'})
+ assert.doesNotMatch(JSON.stringify(page),/hidden attachment/)
+ const last=olderMessagePage(entries,page.older!.before)
+ assert.equal(last.rows[0].id,'m0')
+ assert.equal(last.rows.at(-1)?.id,'m39')
+ assert.equal(last.older,undefined)
+ assert.throws(()=>olderMessagePage(entries,'missing'),/历史消息已变化/)
+})

@@ -125,6 +125,9 @@ fn handle(bytes: &[u8]) -> Result<Value> {
                 Err(e) if e.to_string().contains("重新登录") || e.to_string().contains("停用") => {
                     Ok(json!({"error":"invalid_refresh"}))
                 }
+                Err(e) if e.to_string().contains("无法连接 KinoWeft") => {
+                    Ok(json!({"error":"gateway_unavailable"}))
+                }
                 _ => Ok(json!({"error":"credential_unavailable"})),
             }
         }

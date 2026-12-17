@@ -139,7 +139,7 @@ export function HistoryMenu({s,send,page,query,onQuery,archived,onArchive,items,
     }} aria-current={item.id===s.session.id?'true':undefined} title={`${item.title} · ${item.model.replace(/^cloud:/,'')} · ${stamp(item.updated)}`}>
      {item.unread&&<i class="unread-dot" role="img" aria-label="未读"/>}
      {(item.pending||item.running||item.pinned||item.parent)&&<SessionIcon item={item}/>}
-     <span>{item.group&&<small>{item.group} / </small>}{item.title||'新会话'}</span><small>{item.pending?'等待确认':item.running?'进行中':relative(item.updated)}</small>
+     <span>{item.group&&<small>{item.group} / </small>}{item.title||'新会话'}{item.excerpt&&<small class="history-excerpt">{item.excerpt}</small>}</span><small>{item.pending?'等待确认':item.running?'进行中':relative(item.updated)}</small>
    </button>
    <div class="session-actions">
      <button class="icon" aria-label="重命名会话" title="重命名" disabled={item.running} onClick={()=>edit(item.id)}><PencilLine/></button>

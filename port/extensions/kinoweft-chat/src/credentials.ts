@@ -5,7 +5,7 @@ import {lstatSync,watch} from 'node:fs'
 import {cliEnv} from './processes.ts'
 import {check,isData,type Data} from './types.ts'
 
-const messages:Record<string,string>={account_changed:'登录账户已变化，请重新连接',invalid_refresh:'登录已过期，请重新登录',invalid_request:'不允许签署此请求',credential_unavailable:'无法访问设备登录，请检查网络、CLI 安装和用户目录权限'}
+const messages:Record<string,string>={account_changed:'登录账户已变化，请重新连接',invalid_refresh:'登录已过期，请重新登录',invalid_request:'不允许签署此请求',gateway_unavailable:'暂时无法连接后台，服务恢复后可重试。',credential_unavailable:'无法读取设备登录信息，请检查 CLI 和用户目录权限。'}
 export class LoginError extends Error {
   code:string
   constructor(code:string,message?:string){super(message||messages[code]||messages.credential_unavailable);this.code=code}

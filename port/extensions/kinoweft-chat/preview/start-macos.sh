@@ -65,6 +65,7 @@ chat_ready() {
   [[ -f "$database" ]] && lsof -t "$database" >/dev/null 2>&1
 }
 if [[ ${PREVIEW_INSTALL_ONLY:-0} != 1 ]]; then
+  node preview/service.mjs
   mkdir -p "$profile"
   reuse=''
   if [[ $# == 0 && -d "$APP/$EXT" ]] && chat_ready && cmp -s "$APP/Contents/MacOS/rscode" "$NEXT/Contents/MacOS/rscode" && diff -qr "$NEXT/$EXT" "$APP/$EXT" >/dev/null; then

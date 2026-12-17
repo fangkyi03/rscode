@@ -150,7 +150,30 @@ export class History {
   }
   search(query='',archived=false,offset=0,limit=100):Summary[]{
     const q=query.trim().slice(0,512)
-    return this.db.prepare(`SELECT meta,EXISTS(SELECT 1 FROM unread u WHERE u.scope=s.scope AND u.session=s.id) AS unread FROM sessions s WHERE scope=? AND archived=? AND (?='' OR instr(lower(title),lower(?))>0 OR EXISTS(SELECT 1 FROM entries e WHERE e.scope=s.scope AND e.session=s.id AND instr(lower(e.body),lower(?))>0)) ORDER BY pinned DESC,updated DESC,rowid DESC LIMIT ? OFFSET ?`).all(this.scope,+archived,q,q,q,limit,offset).map(r=>{const m=JSON.parse(String(r.meta));delete m.bookmarks;if(r.unread)m.unread=true;if(m.plan)m.pending=true;delete m.plan;return m})
+    const rows=this.db.prepare(`SELECT meta,
+      EXISTS(SELECT 1 FROM unread u WHERE u.scope=s.scope AND u.session=s.id) AS unread,
+      CASE WHEN ?='' OR instr(lower(title),lower(?))>0 THEN '' ELSE (
+        SELECT substr(e.body,max(1,instr(lower(e.body),lower(?))-36),length(?)+128)
+        FROM entries e WHERE e.scope=s.scope AND e.session=s.id AND instr(lower(e.body),lower(?))>0
+          AND json_extract(e.payload,'$.message.role') IN ('user','assistant')
+        ORDER BY e.ordinal DESC LIMIT 1
+      ) END AS excerpt
+      FROM sessions s WHERE scope=? AND archived=? AND excerpt IS NOT NULL
+      ORDER BY pinned DESC,updated DESC,rowid DESC LIMIT ? OFFSET ?`).all(q,q,q,q,q,this.scope,+archived,limit,offset)
+    return rows.map(row=>{
+      const m=JSON.parse(String(row.meta));delete m.bookmarks
+      if(row.unread)m.unread=true
+      if(m.plan)m.pending=true
+      delete m.plan
+      if(row.excerpt)m.excerpt=String(row.excerpt).replace(/\s+/g,' ')
+      return m
+    })
+  }
+  matchingSessions(query:string){
+    const text=query.trim().slice(0,512)
+    if(!text)return []
+    return [false,true].flatMap(archived=>this.search(text,archived,0,-1)
+      .filter(item=>item.excerpt).map(item=>({id:item.id,line:item.excerpt})))
   }
   setUnread(id:string,value:boolean){
     if(value)this.db.prepare('INSERT OR IGNORE INTO unread SELECT scope,id FROM sessions WHERE scope=? AND id=?').run(this.scope,id)
@@ -255,6 +278,15 @@ export function adjacentPrompt(entries:Entry[],from:string,step:1|-1){
 export function messagePage(entries:Entry[],at=entries.length){
  const start=Math.max(0,Math.min(entries.length-60,at-24)),end=start+60
  return {rows:entries.slice(start,end).map(row),earlier:start>0,later:end<entries.length}
+}
+
+// Claude Code requests older messages by cursor. Keep the cursor stable even
+// when the transcript is longer than the visible page.
+export function olderMessagePage(entries:Entry[],before:string){
+ const end=entries.findIndex(e=>e.id===before)
+ check(end>=0,'历史消息已变化，请重新加载会话')
+ const start=Math.max(0,end-60)
+ return {rows:entries.slice(start,end).map(row),older:start?{before:entries[start].id}:undefined}
 }
 
 export function sessionBookmarks(s:Session){

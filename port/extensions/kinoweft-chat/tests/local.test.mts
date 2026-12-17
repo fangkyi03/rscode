@@ -114,6 +114,9 @@ test('delegation isolates the child transcript, applies plan restrictions and re
  const start=(name:string)=>registry.start(parent,env,{agent:name,prompt},[model],agents,s=>child=new Conversation(s,svc))
  await assert.rejects(start('implement'),/不能委派/);env.approve=async()=>({approved:false});await assert.rejects(start('review'),/拒绝/);assert.equal(observed,false)
  env.approve=async()=>({approved:true});const result=await start('review');assert.match(result,/Reviewed/);assert.equal(child.session.parent,session.id);assert.equal(0,parent.session.entries.length);assert.equal(registry.list(session.id)[0].state,'done');assert.equal(db.load(child.session.id).entries.length,2)
+ const job=registry.list(session.id)[0]
+ assert.throws(()=>registry.transcript('other',job.id),/子任务/)
+ assert.deepEqual(registry.transcript(session.id,job.id).rows.map(r=>r.text),[prompt,'Reviewed'])
  assert.deepEqual(child.session.disabledTools,['mcp:hidden']);assert.notEqual(child.session.disabledTools,session.disabledTools)
  await assert.rejects(registry.start(child,env,{agent:'review',prompt},[model],agents,s=>new Conversation(s,svc)),/再创建/);registry.clear()
 })
@@ -220,4 +223,12 @@ test('edits snapshot the saved buffer and delete never triggers autosave',async 
  env.approve=async()=>({approved:false})
  await assert.rejects(call('delete_file',{path:'draft.txt'}))
  assert.equal(saved,1)
+})
+
+test('command jobs retain the model call ID and total UTF-8 size after trimming output',async t=>{
+ const {env,jobs}=fixture(t)
+ await invoke({id:'model-call',name:'run_command',arguments:{program:process.execPath,args:['-e',"process.stdout.write('字'.repeat(25000))"]}},env)
+ const [job]=jobs.list(env.session)
+ assert.notEqual(job.id,'model-call');assert.equal(job.toolUseId,'model-call')
+ assert.equal(job.totalBytes,75000);assert.equal(job.truncated,true);assert.ok(job.output.endsWith('字'))
 })

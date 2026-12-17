@@ -142,6 +142,9 @@ export function brand(dir) {
     }
     if (ts.isVariableDeclaration(node)) {
       const name = node.name.getText(ast)
+      // Use the installed picker's debounced body-search hook in the compact layout too.
+      if (name === 'Yo' && node.initializer?.getText(ast)==='Cpt&&b()?Cpt.useSessionsWithText(He,E):void 0')
+        return replace(node.initializer, 'Cpt.useSessionsWithText(He,E)')
       if (name === 'c0') return replace(node.initializer, wordmark)
       if (name === 'Xm') return replace(node.initializer, mascot)
       if (name === 'n2') return replace(node.initializer, JSON.stringify(frames))
@@ -202,5 +205,17 @@ export function brand(dir) {
   out = out.replace('fN="#c6613f"', 'fN="#5b5ce2"')
   out = out.replace('ep="#d97757",Jln="#be684d",y0="#20110a"', 'ep="#6fe7ff",Jln="#b18cff",y0="#18204d"')
   assert.ok(out.includes('Ask KinoWeft to edit') && out.includes('launch_claude'))
+  // Keep the pinned layout, enabling only the host-backed message controls.
+  for (const [source, replacement] of [
+    ['before:n?.isStoredSummary?n.uuid:void 0,held:[]', 'before:n?.isStoredSummary?n.uuid:n&&window.kwOlder,held:[]'],
+    ['b()&&this.config.value?.confined!==!0){if(p)this.queuedWith.selection', 'this.config.value?.confined!==!0){if(p)this.queuedWith.selection'],
+    ['if(!Z||!ye||!b())return;return Z.box=', 'if(!Z||!ye)return;return Z.box='],
+    ['W$&&b()?d(W$.QueueNote', 'W$?d(W$.QueueNote'],
+    ['W$&&p===!0&&te&&b()?d(W$.QueuedActions', 'W$&&p===!0&&te?d(W$.QueuedActions'],
+    ['if(n)if(n.selectedText){let p=yRe(n.sourceUri)', 'if(n?.kwId)l.push({type:"text",kwAuto:n.kwId,text:""});else if(n)if(n.selectedText){let p=yRe(n.sourceUri)'],
+  ]) {
+    assert.equal(out.split(source).length, 2, source)
+    out = out.replace(source, () => replacement)
+  }
   writeFileSync(file, out)
 }

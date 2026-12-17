@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from 'preact/hooks'
-import {ArrowDown,ArrowUp,BookOpen,Check,ChevronDown,ChevronRight,Clock3,MessageSquarePlus,Pause,PencilLine,Play,X} from 'lucide-preact'
+import {ArrowDown,ArrowUp,BookOpen,Check,ChevronDown,ChevronRight,Clock3,MessageSquarePlus,Pause,PencilLine,Play,SendHorizontal,X} from 'lucide-preact'
 import {effortLabels,modelKey,modes,type PublicState} from '../src/types.ts'
 
 type Props={s:PublicState;send:(type:string,data?:Record<string,unknown>)=>void}
@@ -40,6 +40,7 @@ export function Queue({s,send}:Props){
      <button aria-label="上移消息" class="icon" disabled={!i||!!editing} onClick={()=>send('moveQueued',{id:q.id,direction:-1})}><ArrowUp/></button>
      <button aria-label="下移消息" class="icon" disabled={i===s.queue.length-1||!!editing} onClick={()=>send('moveQueued',{id:q.id,direction:1})}><ArrowDown/></button>
      <button aria-label="编辑排队消息" class="icon" disabled={!!editing} onClick={()=>{resume.current=!paused;send('pauseQueue');start(q.id);change(q.text)}}><PencilLine/></button>
+     {i===s.queue.length-1&&!paused&&<button class="icon" aria-label={i?'立即发送全部':'立即发送'} title="停止当前生成，按顺序发送排队消息" disabled={!!editing||!!s.pending||!!s.plan||s.phase==='stopping'} onClick={()=>send('sendQueuedNow',{id:q.id})}><SendHorizontal/></button>}
      <button aria-label="移出队列" class="icon" disabled={!!editing} onClick={()=>send('dequeue',{id:q.id})}><X/></button></div>}
     <small>{[s.models.find(m=>modelKey(m)===q.model)?.name,q.effort?effortLabels[q.effort]:null,q.mode?modes[q.mode]:null,...q.labels].filter(Boolean).join(' · ')}</small>
   </div>)}

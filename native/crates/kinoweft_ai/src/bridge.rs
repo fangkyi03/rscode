@@ -228,6 +228,7 @@ impl Channel {
             let mut timeout = Duration::from_secs(if background { 1800 } else { 120 });
             let start = Instant::now();
             let mut output = Vec::new();
+            let mut total_bytes = 0_u64;
             let mut changed = false;
             let mut last_emit = start;
             let mut status = None;
@@ -247,6 +248,7 @@ impl Channel {
                 let mut drained = false;
                 match rx.recv_timeout(Duration::from_millis(35)) {
                     Ok(chunk) => {
+                        total_bytes += chunk.len() as u64;
                         output.extend(chunk);
                         if output.len() > 65536 {
                             output.drain(..output.len() - 65536);
@@ -264,7 +266,7 @@ impl Channel {
                 if changed && last_emit.elapsed() >= Duration::from_millis(130) {
                     let tail = &output[output.len().saturating_sub(16000)..];
                     send(
-                        json!({"v":1,"type":"output","id":self.id,"tail":redact(&String::from_utf8_lossy(tail))}),
+                        json!({"v":1,"type":"output","id":self.id,"totalBytes":total_bytes,"truncated":total_bytes > tail.len() as u64,"tail":redact(&String::from_utf8_lossy(tail))}),
                     )?;
                     changed = false;
                     last_emit = Instant::now();
@@ -273,7 +275,7 @@ impl Channel {
                     && (drained || time.elapsed() > Duration::from_millis(400))
                 {
                     return Ok(
-                        json!({"result":redact(&String::from_utf8_lossy(&output)),"exit":code.code(),"success":code.success()}),
+                        json!({"totalBytes":total_bytes,"truncated":total_bytes > output.len() as u64,"result":redact(&String::from_utf8_lossy(&output)),"exit":code.code(),"success":code.success()}),
                     );
                 }
             }

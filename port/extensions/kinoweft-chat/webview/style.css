@@ -212,3 +212,5 @@ dialog.rewind{padding:12px;margin:auto;width:min(416px,calc(100vw - 24px));max-h
 .model-wallet{display:flex;align-items:center;min-width:0}
 @media(min-width:380px) and (max-width:520px){.controls{flex-wrap:wrap}.controls .compose-left{display:contents}.controls .model-wallet{order:1;width:100%}}
 .transcript .thread, .transcript .column, footer .column.bottom {width:100%;max-width:var(--kw-transcript-width,1280px);margin-inline:auto}
+
+.history-row .recent-item .history-excerpt{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:3px;opacity:.76;font-weight:400}

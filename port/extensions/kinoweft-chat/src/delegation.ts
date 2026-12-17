@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto'
-import {newSession} from './history.ts'
+import {newSession,row} from './history.ts'
 import {definitionAttachment} from './project.ts'
 import {check,err,modelKey,required,effortFor,type Data,type Definition,type Job,type Mode,type Model,type Session} from './types.ts'
 import type {Conversation} from './session.ts'
@@ -10,6 +10,11 @@ export class Delegation {
  private tasks=new Map<string,Task>()
  private owner=new Map<string,Task>()
  list(parent:string){return [...this.tasks.values()].filter(t=>t.parent.session.id===parent).map(t=>({...t.job})).reverse()}
+ transcript(parent:string,id:string){
+   const task=this.tasks.get(id)
+   check(task&&task.parent.session.id===parent,'当前会话中没有该子任务')
+   return {sessionId:task.child.session.id,rows:task.child.session.entries.map(row)}
+ }
  isChild(id:string){return this.owner.has(id)}
  hasRunning(id:string){return this.list(id).some(j=>j.state==='running')}
  stop(id:string,parent:string){const t=this.tasks.get(id);if(!t||t.parent.session.id!==parent)return false;if(t.job.state==='running'){t.job.state='stopped';t.child.stop();t.parent.notify()}return true}
@@ -20,7 +25,7 @@ export class Delegation {
    const t=this.owner.get(child.session.id);if(!t||t.job.state!=='running')return
    t.job.pending=!!child.pending;t.job.output=(child.pending?'等待审批 · '+child.pending.title:child.stream||child.activity||child.error||'正在处理').slice(-8000);t.parent.notify()
  }
- async start(parent:Conversation,env:Environment,args:Data,models:Model[],agents:Definition[],create:(s:Session)=>Conversation){
+ async start(parent:Conversation,env:Environment,args:Data,models:Model[],agents:Definition[],create:(s:Session)=>Conversation,toolUseId?:string){
    env.signal.throwIfAborted();env.guard()
    check(!this.isChild(parent.session.id),'子任务不能再创建子任务')
    check(this.list(parent.session.id).filter(j=>j.state==='running').length<4,'每个会话最多同时运行 4 个子任务')
@@ -32,7 +37,7 @@ export class Delegation {
    const approved=await env.approve({id:randomUUID(),kind:'external',title:'启动子任务 · '+agent.name,detail:`${model.name} · ${agent.edits?'逐次确认修改与命令':'只读'} · ${args.background===true?'后台':'前台'}\n用量单独记录，与本次提问共用积分上限。子任务使用独立会话和审批权限。\n\n${prompt}\n\n${role.body}`})
    check(approved.approved,approved.note||'用户拒绝启动子任务');env.signal.throwIfAborted();env.guard()
    const s=newSession(modelKey(model),mode);s.disabledTools=parent.session.disabledTools?.slice();s.blockCommands=parent.session.blockCommands;s.parent=parent.session.id;s.title=agent.name+' · '+prompt.slice(0,56);s.effort=effortFor(model,parent.session.effort)
-   const child=create(s),job:Job={id:randomUUID(),target:s.id,title:s.title,started:Date.now(),state:'running',output:'',canDetach:args.background!==true}
+   const child=create(s),job:Job={id:randomUUID(),toolUseId,target:s.id,title:s.title,started:Date.now(),state:'running',output:'',canDetach:args.background!==true}
    const task:Task={parent,child,job};this.tasks.set(job.id,task);this.owner.set(s.id,task)
    const cancel=()=>{this.stop(job.id,parent.session.id)}
    const background=`子任务已转入后台。ID ${job.id}，可以使用 task_output 查询结果。`
@@ -45,7 +50,8 @@ export class Delegation {
        await child.submit({text:prompt,mode,model:s.model,effort:s.effort,attachments:[role]},env.transport)
        check(!child.error,child.error||'子任务未完成')
        if(job.state==='running')job.state='done'
-       job.output=(s.entries.findLast(e=>e.message.role==='assistant'&&!e.partial)?.message.content||'没有文本结果').slice(0,24000)
+       const text=s.entries.findLast(e=>e.message.role==='assistant'&&!e.partial)?.message.content||'没有文本结果'
+       job.totalBytes=Buffer.byteLength(text);job.truncated=text.length>24000;job.output=text.slice(0,24000)
      }catch(e){if(job.state==='running')job.state='failed';job.output=err(e)}
      finally{job.pending=false;job.canDetach=false;task.detach=undefined;env.signal.removeEventListener('abort',cancel);parent.notify(true)}
      return `子任务 ${job.id} · ${job.state}\n${job.output}`

@@ -299,7 +299,23 @@ import { panels } from './panels.tsx'
     name: key.slice(4),
     status: !enabled(key) ? 'disabled' : state.toolCheck?.key === key && state.toolCheck.status === 'failed' ? 'failed' : 'pending',
   }))
+  let queued = new Set()
+  const lifecycle = (id, state) => io({ type: 'command_lifecycle', command_uuid: id, state })
+  function selection() {
+    const a = state.trusted && state.automatic
+    if (!a?.path) return undefined
+    const coords = a.kind === 'selection' && /:(\d+):(\d+):(\d+):(\d+)$/.exec(a.id)
+    return {
+      filePath: a.path, kwId: a.id,
+      startLine: coords ? Number(coords[1])+1 : 1, startColumn: coords ? Number(coords[2])+1 : 1,
+      endLine: coords ? Number(coords[3])+1 : 1, endColumn: coords ? Number(coords[4])+1 : 1,
+      // Only the host can turn this chip into the current, validated selection.
+      selectedText: coords ? '…' : '',
+    }
+  }
   function init() {
+    queued.clear()
+    window.kwOlder = state.earlier ? state.rows[0]?.id : undefined
     rewindPreview = undefined
     stream = undefined
     resetChoices()
@@ -316,7 +332,7 @@ import { panels } from './panels.tsx'
       cwd: state.workspace,
       model: model(),
       permissionMode: mode(),
-      capabilities: [],
+      capabilities: ['lifecycle_idle_v1'],
       tools: (state.toolNames || []).filter(enabled),
       mcp_servers: servers(),
       slash_commands: state.skillNames || [],
@@ -332,7 +348,7 @@ import { panels } from './panels.tsx'
   }
   // The host persists completed tool calls together with their results. Replay
   // them as tool blocks so their output remains separate from assistant prose.
-  function renderTool(row) {
+  function toolMessages(row) {
     let input
     try {
       input = JSON.parse(row.call || '{}')
@@ -373,26 +389,32 @@ import { panels } from './panels.tsx'
     const request = reply(row)
     request.message.content = [{ type: 'tool_use', id: row.id, name, input }]
     request.message.stop_reason = 'tool_use'
-    io(request)
-    const content = [{ type: 'tool_result', tool_use_id: row.id, content: row.text, is_error: !!row.error }]
-    io({ type: 'user', parent_tool_use_id: null, message: { role: 'user', content } })
+    const content = [{ type: 'tool_result', tool_use_id: row.id, content: row.text || '', is_error: !!row.error }]
+    return [request, { type: 'user', uuid: row.id + '-result', parent_tool_use_id: null, message: { role: 'user', content } }]
+  }
+  function transcriptMessages(rows = [], session = state.session.id) {
+    return rows.flatMap(row => {
+      const messages = row.role === 'tool' ? toolMessages(row) : row.role === 'assistant' && row.text ? [reply(row)] : row.role === 'user' ? [{
+        type: 'user', uuid: row.id, parent_tool_use_id: null, message: { role: 'user', content: row.text || '' },
+      }] : []
+      const timestamp = Number.isFinite(row.time) ? new Date(row.time).toISOString() : undefined
+      return messages.map(message => ({ ...message, session_id: session, timestamp }))
+    })
   }
   function sync() {
     if (!channel || switching) return
     if (state.phase !== 'idle') started = true
     if (!state.stream) finishStream()
+    const next = new Set((state.queue || []).map(item => item.id))
+    for (const id of next) if (!queued.has(id)) lifecycle(id, 'queued')
+    for (const id of queued) if (!next.has(id))
+      lifecycle(id, state.rows.some(row => row.id === id) ? 'started' : 'cancelled')
+    queued = next
     for (const row of state.rows) {
       if (seen.has(row.id)) continue
       seen.add(row.id)
-      if (row.role === 'assistant' && row.text) io(reply(row))
-      else if (row.role === 'tool') renderTool(row)
-      else if (row.role === 'user' && !sending)
-        io({
-          type: 'user',
-          uuid: row.id,
-          parent_tool_use_id: null,
-          message: { role: 'user', content: row.text },
-        })
+      if (row.role === 'user' && sending) continue
+      for (const message of transcriptMessages([row])) io(message)
     }
     updateStream()
     syncApproval()
@@ -591,7 +613,7 @@ import { panels } from './panels.tsx'
       const content = m.message.message.content,
         blocks = typeof content === 'string' ? [{ type: 'text', text: content }] : content
       const text = blocks
-        .filter((v) => v.type === 'text')
+        .filter((v) => v.type === 'text' && !v.kwAuto)
         .map((v) => v.text)
         .join('\n')
       if (m.channelId !== channel) return
@@ -602,7 +624,7 @@ import { panels } from './panels.tsx'
             body: `data:${block.source.media_type};base64,${block.source.data}`,
           })
       sending = true
-      action('send', { text, messageId: m.message.uuid, auto: state.automatic?.id, mentions: [...choices] })
+      action('send', { text, messageId: m.message.uuid, auto: blocks.find(v => v.kwAuto)?.kwAuto, mentions: [...choices] })
       resetChoices()
       return
     }
@@ -623,7 +645,7 @@ import { panels } from './panels.tsx'
       case 'get_claude_state':
         return send({ config: catalog() })
       case 'get_asset_uris':
-        return send({ uris: window.assets })
+        return send({ assetUris: window.assets || {} })
       case 'side_question': {
         const session = state.session.id
         return perform('side', { text: r.question }, (error, response) =>
@@ -682,6 +704,11 @@ import { panels } from './panels.tsx'
       case 'open_config':
         action('openSettings')
         break
+      case 'open_in_editor':
+      case 'new_conversation_tab':
+        if (switching || r.task || r.files?.length) return send({ type: 'error', error: '请在会话中添加附件或启动任务' })
+        return perform('newTab', { id: r.sessionId || (type === 'open_in_editor' ? state.session.id : undefined), text: r.initialPrompt },
+          error => send(error ? { type: 'error', error } : {}))
       case 'open_claude_in_terminal':
         action('terminalChat')
         break
@@ -696,6 +723,14 @@ import { panels } from './panels.tsx'
           outputStyle: state.session.outputStyle || 'default',
           availableStyles: ['default', 'concise', 'explanatory'],
         })
+      case 'get_output_style_locations':
+        return send({ project: [], user: [] })
+      case 'get_code_colors':
+        return send({ enabled: false })
+      case 'get_spend_tags':
+      case 'set_spend_tags':
+      case 'set_level':
+        return send({ type: 'error', error: '此账号不支持该计费选项' })
       case 'get_skills_dialog':
         return send({
           dialog: {
@@ -708,6 +743,14 @@ import { panels } from './panels.tsx'
         })
       case 'get_mcp_servers':
         return send({ mcpServers: servers() })
+      case 'get_hooks_listing':
+        ui.page('hooks')
+        return send({ listing: null })
+      case 'get_terminal_contents':
+        // Terminal snapshots require a confirmed picker choice and native consent at send time.
+        return send({ content: null })
+      case 'get_current_selection':
+        return send({ selection: selection() })
       case 'engine_ui_state':
         return send({ available: false })
       case 'list_files_request': {
@@ -717,6 +760,14 @@ import { panels } from './panels.tsx'
         lookup = { request, send, timeout: setTimeout(() => finishLookup(), 5000) }
         action('files', { query: r.pattern || '', request })
         return
+      }
+      case 'find_sessions_with_text': {
+        const query=String(r.text || '').trim().slice(0,512)
+        if (!query || switching) return send({ sessions: [] })
+        const session=state.session.id
+        return perform('searchSessions', { query }, (error, items) => {
+          send({ sessions: !error && session===state.session.id && !switching ? items : [] })
+        })
       }
       case 'list_sessions_request':
         return listIndex(() => send({ sessions: history.map(listed), sessionIds: history.map((h) => h.id) }))
@@ -900,21 +951,76 @@ import { panels } from './panels.tsx'
       case 'open_export_document':
         return perform('export', {}, (error) => send({ error }))
       case 'get_session_request': {
+        // Opening a transcript is followed by a channel launch. Only the launch switches the host.
+        if (r.before) {
+          const session = state.session.id
+          if (switching || r.sessionId !== session) return send({ type: 'error', error: '会话已切换' })
+          return perform('olderMessages', { id: r.sessionId, before: r.before }, (error, page) => {
+            if (error || switching || session !== state.session.id)
+              return send({ type: 'error', error: error || '会话已切换' })
+            send({ messages: transcriptMessages(page.rows), older: page.older, mentionedFiles: [] })
+          })
+        }
         const item = history.find((x) => x.id === r.sessionId)
         if (!item) return send({ type: 'error', error: '未找到会话' })
-        // Opening a transcript is followed by a channel launch. Only the launch switches the host.
         return send({ session: { ...item, messages: [] }, messages: [] })
       }
       case 'get_lost_prompts':
         return send({ lost: [] })
+      case 'change_queued_message': {
+        if (switching || !channel || m.channelId !== channel || !queued.has(r.uuid) || !['cancel','send_now'].includes(r.change))
+          return send({ done: false })
+        const session = state.session.id
+        return perform(r.change === 'cancel' ? 'dequeue' : 'sendQueuedNow', { id: r.uuid }, error => {
+          if (error) return send({ type: 'error', error })
+          send({ done: !switching && session === state.session.id && channel === m.channelId })
+        })
+      }
+      case 'run_in_background':
+      case 'stop_subagent':
+      case 'get_task_output': {
+        const detach = type === 'run_in_background'
+        const job = state.jobs?.find(item => detach ? item.toolUseId && item.toolUseId === r.command?.tool_use_id && item.canDetach : item.id === r.command?.task_id)
+        if (!job || switching || !channel || channel !== m.channelId)
+          return send({ type: 'error', error: '当前会话中没有该任务' })
+        if (type === 'get_task_output') {
+          const output = job.output, bytes = new TextEncoder().encode(output).length
+          return send({ output, totalBytes: job.totalBytes ?? bytes, truncated: !!job.truncated })
+        }
+        const session = state.session.id
+        return perform(detach ? 'detachJob' : 'stopJob', { id: job.id }, error => {
+          if (error || switching || session !== state.session.id || channel !== m.channelId)
+            return send({ type: 'error', error: error || '会话已切换' })
+          send(detach ? { backgrounded: true } : {})
+        })
+      }
+      case 'get_subagent_transcript': {
+        const session = state.session.id
+        const job = state.jobs?.find(item => item.target && (item.id === r.agentId || item.target === r.agentId))
+        if (!job || switching || session !== r.sessionId) return send({ type: 'error', error: '未找到子任务' })
+        return perform('subagentTranscript', { id: job.id }, (error, data) => {
+          if (error || switching || session !== state.session.id) return send({ type: 'error', error: error || '会话已切换' })
+          const messages = transcriptMessages(data.rows, data.sessionId), n = r.after?.count
+          const from = Number.isSafeInteger(n) && n > 0 && messages[n-1]?.uuid === r.after.uuid ? n : 0
+          send({ messages: messages.slice(from), from })
+        })
+      }
+      case 'get_sandbox_dialog':
+      case 'get_plugin_options':
+      case 'list_plugins':
+      case 'list_marketplaces':
+        ui.page(type === 'get_sandbox_dialog' ? 'sandbox' : 'plugins')
+        return send({ type: 'error', error: '请在工作区工具面板管理此设置' })
+      case 'get_design_login_dialog':
+      case 'get_chrome_dialog':
+      case 'get_chrome_browsers':
+        return send({ type: 'error', error: '当前版本不支持此浏览器集成' })
       case 'engine_ui_detach':
         return send({})
       case 'generate_session_title':
         return send({ title: state.session.title })
       case 'is_process_idle':
         return send({ isIdle: state.phase === 'idle' })
-      case 'get_current_selection':
-        return send({})
       case 'get_usage':
         return send({ usage: state.usage })
       case 'get_context_usage':
@@ -1016,6 +1122,7 @@ import { panels } from './panels.tsx'
         load()
         return
       }
+      if (old?.automatic?.id !== state.automatic?.id || old?.trusted !== state.trusted) call('selection_changed', { selection: selection() })
       if (old?.session.model !== state.session.model || old?.catalogVersion !== state.catalogVersion ||
           JSON.stringify(old?.spinnerVerbs)!==JSON.stringify(state.spinnerVerbs) ||
           ['focusMode','contextUsageThreshold','useCtrlEnterToSend','attachOpenFile','attachSelection','escapeStopsGeneration','showMessageTimestamps','scrollToBottomOnSend','pinPrompt'].some(k=>old?.[k]!==state[k]))

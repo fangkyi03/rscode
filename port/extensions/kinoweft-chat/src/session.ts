@@ -21,6 +21,7 @@ export class Conversation {
   session:Session;private svc:Services;private controller?:AbortController;private decide?:(d:Decision)=>void
   private timer?:NodeJS.Timeout;private disposed=false
   phase:Phase='idle';activity='';error='';notice='';stream='';streamModel='';attachments:Attachment[]=[];exclude='';readApproved=false
+  private expedited=false
   queuePaused=false;queue:{id:string;prompt:Prompt}[]=[];pending?:Approval;changes:Change[]=[]
   sideThread:SideExchange[]=[]
   private sideController?:AbortController
@@ -33,7 +34,7 @@ export class Conversation {
   refreshChanges(){this.changes=this.session.revision?this.svc.history.edits(this.session.id).map(change):[]}
   attach(item:Attachment){check(this.attachments.length<12,'最多添加 12 个附件');check(!this.attachments.some(a=>a.id===item.id||a.kind===item.kind&&a.label===item.label&&item.kind!=='image'),'此附件已添加');check(this.attachments.reduce((n,a)=>n+a.body.length,item.body.length)<11_950_000,'附件过大');this.attachments.push(item);this.notify()}
   dispose(){this.disposed=true;this.inspection.reset();this.stopSide(true);this.stop();this.svc.jobs.stop(undefined,this.session.id);clearTimeout(this.timer);this.queue=[];this.attachments=[];this.readApproved=false}
-  stop(){if(!this.controller)return;this.queuePaused=!!this.queue.length;this.phase='stopping';this.controller.abort();this.notify()}
+  stop(){this.expedited=false;if(!this.controller)return;this.queuePaused=!!this.queue.length;this.phase='stopping';this.controller.abort();this.notify()}
   private editReview?:EditReview
   edit(id:string){check(this.pending?.id===id&&this.editReview,'编辑审批已结束或不允许分块');return this.editReview}
   selectEdit(id:string,indices:number[]){const result=this.edit(id).select(indices);this.notify();return result}
@@ -79,12 +80,12 @@ export class Conversation {
     check(prompt.text.length<=200000,'输入过长，请拆分问题')
     const ctrl=new AbortController(),options=this.options(prompt,model,ctrl.signal,shared)
     const plan=prepare(options)
-    if(this.running){check(this.queue.length<8,'最多排队 8 条消息');this.queue.push({id:randomUUID(),prompt:structuredClone(prompt)});this.notify();return}
+    if(this.running){check(this.queue.length<8,'最多排队 8 条消息');const id=prompt.messageId??randomUUID();check(!this.queue.some(q=>q.id===id),'消息已排队');this.queue.push({id,prompt:structuredClone(prompt)});this.notify();return}
     this.inspection.reset()
     this.session.mode=prompt.mode
     this.controller=ctrl;this.error='';this.notice='';this.stream='';this.streamModel=model.name;this.phase='thinking';this.activity='正在思考'
     const task=runTurn(options,plan)
-    return task.catch(e=>{this.error=ctrl.signal.aborted?'已停止':err(e)}).finally(()=>this.finish(model.source==='cloud'))
+    return task.catch(e=>{this.error=ctrl.signal.aborted?(this.expedited?'':'已停止'):err(e)}).finally(()=>this.finish(model.source==='cloud'))
   }
   stopSide(clear=false){
     this.sideController?.abort();this.sideController=undefined
@@ -121,6 +122,7 @@ export class Conversation {
     return item
   }
   private finish(cloud:boolean){
+    this.expedited=false
     clearTimeout(this.timer);this.timer=undefined;this.phase='idle';this.activity='';this.controller=undefined;this.pending=undefined;this.stream='';this.streamModel=''
     if(this.disposed)return
     if(this.error&&this.queue.length)this.queuePaused=true
@@ -129,6 +131,14 @@ export class Conversation {
     if(!this.error&&!this.queuePaused&&this.queue.length)this.resume()
   }
   private queuedIndex(id:string){const index=this.queue.findIndex(q=>q.id===id);check(index>=0,'队列中的消息已发送或移除');return index}
+  sendQueuedNow(id:string){
+    this.queuedIndex(id)
+    check(!this.pending&&!this.session.plan&&!this.disposed&&this.phase!=='stopping','请先完成当前审批或等待停止')
+    if(!this.running){this.resume();return}
+    // Let the interrupted turn finish cleanup before starting the first queued prompt.
+    check(this.controller,'当前会话未运行')
+    this.expedited=true;this.queuePaused=false;this.phase='stopping';this.controller.abort();this.notify()
+  }
   pauseQueue(){this.queuePaused=!!this.queue.length;this.notify()}
   removeQueued(id:string){this.queue.splice(this.queuedIndex(id),1);if(!this.queue.length)this.queuePaused=false;this.notify()}
   editQueued(id:string,text:string){
