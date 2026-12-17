@@ -82,7 +82,7 @@ test('Google sign-in stays in the KinoWeft host', async (t) => {
   const login = page.getByRole('button', { name: '使用 Google 登录' })
   await login.waitFor()
   assert.doesNotMatch(await page.locator('body').innerText(), /Anthropic|Bedrock|Vertex|Claude/i)
-  assert.equal(await login.evaluate((el) => getComputedStyle(el).backgroundColor), 'rgb(89, 104, 232)')
+  assert.equal(await login.evaluate((el) => getComputedStyle(el).backgroundColor), 'rgb(91, 92, 226)')
   await login.click()
   assert.equal(await page.evaluate(() => sent.at(-1).type), 'login')
   await update({})
@@ -96,7 +96,7 @@ for (const width of [330, 640])
     await page.getByRole('img', { name: 'KinoWeft' }).waitFor()
     const mark = page.locator('svg[role=img] image')
     assert.match(await mark.getAttribute('href'), /^data:image\/png;base64,/)
-    assert.equal(await page.locator('svg[viewBox="0 0 24 16"] path[fill="#6cf7ff"]').count(), 1)
+    assert.equal(await page.locator('svg[viewBox="0 0 24 16"] path[fill="#6fe7ff"]').count(), 1)
     assert.doesNotMatch(await page.locator('body').innerHTML(), /Claude Code/)
     for (const label of ['New session', 'Session history'])
       await page.getByLabel(label, { exact: true }).waitFor()
@@ -345,7 +345,7 @@ test('terminal permission shows the command, refuses a request and approves a la
   await page.getByText('npm test', { exact: false }).first().waitFor()
   assert.equal(
     await page.getByRole('button', { name: /Yes$/ }).evaluate((el) => getComputedStyle(el).backgroundColor),
-    'rgb(89, 104, 232)',
+    'rgb(91, 92, 226)',
   )
   await page.getByRole('button', { name: /No$/ }).click()
   await page.waitForFunction(() => sent.some((a) => a.type === 'decide'))
@@ -532,7 +532,7 @@ test('multiple choices and a custom answer are submitted together exactly once',
       .locator('[class*=checkboxChecked_]')
       .first()
       .evaluate((el) => getComputedStyle(el).backgroundColor),
-    'rgb(89, 104, 232)',
+    'rgb(91, 92, 226)',
   )
   await page.getByLabel('Type your answer…').fill('日语')
   assert.equal(await page.evaluate(() => sent.filter((a) => a.type === 'decide').length), 0)
@@ -750,7 +750,7 @@ test('signed-in /login and menu switch account both invoke the host, including o
     /Anthropic|Claude|Bedrock|Foundry|Vertex|Subscription|Console/i,
   )
   assert.equal(await login.evaluate((el) => getComputedStyle(el).color), 'rgb(255, 255, 255)')
-  assert.equal(await login.evaluate((el) => getComputedStyle(el).backgroundColor), 'rgb(89, 104, 232)')
+  assert.equal(await login.evaluate((el) => getComputedStyle(el).backgroundColor), 'rgb(91, 92, 226)')
   await page.getByText('取消切换').click()
   await page.getByTitle('Show command menu (/)').click()
   await page.getByText('Switch account', { exact: true }).click()
@@ -960,8 +960,8 @@ test('rewind previews a live message, then requests approval against that checkp
 })
 
 for (const [theme, background, foreground] of [
-  ['dark', 'rgb(89, 104, 232)', 'rgb(244, 246, 255)'],
-  ['light', 'rgb(75, 89, 208)', 'rgb(255, 255, 255)'],
+  ['dark', 'rgb(91, 92, 226)', 'rgb(244, 246, 255)'],
+  ['light', 'rgb(75, 80, 204)', 'rgb(255, 255, 255)'],
 ])
   test(`enabled send button uses the ${theme} theme palette`, async (t) => {
     const { page, update } = await panel(t, 330)

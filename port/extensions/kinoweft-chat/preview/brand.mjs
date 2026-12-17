@@ -7,7 +7,7 @@ import ts from 'typescript'
 const icon = 'data:image/png;base64,' + readFileSync('media/icon.png', 'base64')
 const wordmark = `()=>d("div",{children:w("svg",{role:"img","aria-label":"KinoWeft",width:"172",height:"24",viewBox:"0 0 172 24",children:[d("image",{href:"${icon}",x:23,y:0,width:24,height:24}),d("text",{x:54,y:20,fill:"currentColor",fontFamily:"system-ui, sans-serif",fontWeight:700,fontSize:23,letterSpacing:"-.6",children:"KinoWeft"})]})})`
 // Same viewboxes, four sprite layers and frame timing, with a new pixel kitten.
-const palette = ['#7885ff', '#b996ff', '#142058', '#6cf7ff']
+const palette = ['#5b5ce2', '#b18cff', '#18204d', '#6fe7ff']
 const rect = (x, y, w, h) => `M${x} ${y}h${w}v${h}h-${w}z`
 function frame(i) {
   const nap = i >= 22 && i <= 27,
@@ -213,8 +213,8 @@ export function brand(dir) {
   out += src.slice(last)
   assert.ok(!out.includes('Claude Code: New Look') && !out.includes('How do you want to sign in?'))
   assert.ok(out.includes('kinoweft-command'))
-  out = out.replace('fN="#c6613f"', 'fN="#5968e8"')
-  out = out.replace('ep="#d97757",Jln="#be684d",y0="#20110a"', 'ep="#7885ff",Jln="#b996ff",y0="#142058"')
+  out = out.replace('fN="#c6613f"', 'fN="#5b5ce2"')
+  out = out.replace('ep="#d97757",Jln="#be684d",y0="#20110a"', 'ep="#6fe7ff",Jln="#b18cff",y0="#18204d"')
   assert.ok(out.includes('Ask KinoWeft to edit') && out.includes('launch_claude'))
   writeFileSync(file, out)
 }

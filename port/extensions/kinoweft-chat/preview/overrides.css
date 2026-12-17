@@ -1,32 +1,40 @@
-/* KinoWeft uses a blue-violet accent throughout the migrated interface. */
+/* KinoWeft theme tokens shared by the migrated Claude-compatible Webview. */
 html {
-  --app-claude-orange: #7885ff;
-  --app-claude-clay-button-orange: #5968e8;
+  --kw-accent: #6fe7ff;
+  --kw-main: #5b5ce2;
+  --kw-main-hover: #4549bd;
+  --kw-plan: #b18cff;
+  --app-claude-orange: var(--kw-accent);
+  --app-claude-clay-button-orange: var(--kw-main);
   --app-claude-ivory: #f4f6ff;
-  --app-accent-color: #7885ff;
-  --app-plan-mode-color: #b996ff;
-  --app-button-background: #5968e8;
-  --app-button-hover-background: #4b59d0;
+  --app-accent-color: var(--kw-accent);
+  --app-plan-mode-color: var(--kw-plan);
+  --app-button-background: var(--kw-main);
+  --app-button-hover-background: var(--kw-main-hover);
   --app-button-foreground: #ffffff;
   --app-effort-fill-color: var(--app-button-background);
-  --app-input-active-border: #7885ff;
-  --app-spinner-foreground: #a78bfa;
+  --app-input-active-border: var(--kw-accent);
+  --app-spinner-foreground: var(--kw-plan);
 }
 
 body.vscode-light,
 body.vscode-high-contrast-light,
 [data-theme='light'] {
-  --app-claude-orange: #5968e8;
-  --app-claude-clay-button-orange: #4b59d0;
+  --kw-accent: #4055d4;
+  --kw-main: #4b50cc;
+  --kw-main-hover: #3b3fa8;
+  --kw-plan: #6f4bd1;
+  --app-claude-orange: var(--kw-accent);
+  --app-claude-clay-button-orange: var(--kw-main);
   --app-claude-ivory: #ffffff;
-  --app-accent-color: #5968e8;
-  --app-plan-mode-color: #7051c9;
-  --app-button-background: #5968e8;
-  --app-button-hover-background: #4b59d0;
+  --app-accent-color: var(--kw-accent);
+  --app-plan-mode-color: var(--kw-plan);
+  --app-button-background: var(--kw-main);
+  --app-button-hover-background: var(--kw-main-hover);
   --app-button-foreground: #ffffff;
   --app-effort-fill-color: var(--app-button-background);
-  --app-input-active-border: #5968e8;
-  --app-spinner-foreground: #7051c9;
+  --app-input-active-border: var(--kw-accent);
+  --app-spinner-foreground: var(--kw-plan);
   --kw-panel-bg: #ffffff;
   --kw-panel-fg: #252525;
   --kw-panel-muted: #60616b;

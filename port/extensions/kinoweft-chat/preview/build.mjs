@@ -62,7 +62,7 @@ export async function buildPreview() {
     verify(dist)
     brand(dist)
     const css = join(dist, 'index.css')
-    const styles = readFileSync(css, 'utf8').replaceAll('#d97757', '#7885ff').replaceAll('#c6613f', '#5968e8')
+    const styles = readFileSync(css, 'utf8').replaceAll('#d97757', '#6fe7ff').replaceAll('#c6613f', '#5b5ce2')
     writeFileSync(css, styles + '\n' + readFileSync('preview/overrides.css', 'utf8'))
     await build({
       entryPoints: ['preview/bridge.js'],
