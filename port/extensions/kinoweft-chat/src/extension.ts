@@ -19,6 +19,7 @@ import {referenceName,hasReference} from './references.ts'
 import {Network} from './protocol.ts'
 import {Editor,chip,setting} from './editor.ts'
 import {Jobs,bundledCli} from './processes.ts'
+import {ensureCli} from './cli-download.ts'
 import {Conversation,type Services} from './session.ts'
 import {estimate,sessionUsage} from './turn.ts'
 import {safePath,imageAttachment,pickedFiles} from './files.ts'
@@ -96,6 +97,16 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
     }
     return new Network(gateway)
   }
+  private async prepareCli(){
+    if(this.jobs.available()){this.cliReady=true;return}
+    try{
+      const cli=await ensureCli(KINOWEFT_SERVICE,this.ctx.globalStorageUri.fsPath)
+      this.jobs.setCli(cli);this.cliReady=this.jobs.available()
+    }catch(e){
+      this.cliReady=false
+      this.cloudError=err(e)
+    }
+  }
   async syncLogin(){
     if(this.disposed||this.checking||this.login||this.auth.stage==='restoring'||this.auth.stage==='signingOut')return
     const gen=this.generation
@@ -148,6 +159,7 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
   private async restore(){
     const gen=this.generation,gateway=this.transport.gateway
     this.auth={stage:'restoring'};this.cloudError='';this.broadcast()
+    await this.prepareCli()
     const current=()=>gen===this.generation&&!this.disposed
     try{
       const restored=await gateway.restore()

@@ -1,7 +1,7 @@
 import {spawn} from 'node:child_process'
 import {randomUUID} from 'node:crypto'
 import {createInterface} from 'node:readline'
-import {join,isAbsolute} from 'node:path'
+import {isAbsolute,join} from 'node:path'
 import {accessSync,constants,lstatSync} from 'node:fs'
 import {check,required,isData,err,type Mode,type Job,type Data} from './types.ts'
 export type Command={program:string;args:string[]}
@@ -32,10 +32,11 @@ type Invocation={toolUseId?:string;exit?:(code:number|null)=>void;root:string;se
 export function cliEnv(){const env:NodeJS.ProcessEnv={};for(const key of ['PATH','HOME','USER','SHELL','TMPDIR','TEMP','TMP','LANG','LC_ALL','SystemRoot','WINDIR','USERPROFILE','PATHEXT','APPDATA','LOCALAPPDATA'])if(process.env[key])env[key]=process.env[key];return env}
 // The executable is resolved exclusively from the installed extension. A workspace must never be able to replace it via PATH or settings.
 export class Jobs {
-  readonly cli:string
+  cli:string
   private tasks=new Map<string,{job:Job;session:string;cancel:()=>void;detach:()=>void}>()
   private active=new Map<string,{session:string;cancel:()=>void}>()
   constructor(cli=''){this.cli=cli}
+  setCli(cli:string){this.cli=cli}
   available(){try{if(!isAbsolute(this.cli)||!lstatSync(this.cli).isFile())return false;accessSync(this.cli,constants.X_OK);return true}catch{return false}}
   list(session:string){return [...this.tasks.values()].filter(t=>t.session===session).map(t=>({...t.job,truncated:t.job.truncated||t.job.output.length>16000,output:t.job.output.slice(-16000)})).reverse()}
   detach(id:string,session:string){const t=this.tasks.get(id);if(!t?.job.canDetach||t.session!==session)return false;t.detach();return true}

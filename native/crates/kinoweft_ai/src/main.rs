@@ -316,7 +316,8 @@ fn run() -> Result<()> {
         return Ok(());
     }
     if matches!(command, "--version" | "-v") {
-        println!("kinoweft-cli {} · KW1 · stdio/1", env!("CARGO_PKG_VERSION"));
+        let version = option_env!("KINOWEFT_RELEASE").unwrap_or(env!("CARGO_PKG_VERSION"));
+        println!("kinoweft-cli {version} · KW1 · stdio/1");
         return Ok(());
     }
     let tail = args.get(1..).unwrap_or_default();

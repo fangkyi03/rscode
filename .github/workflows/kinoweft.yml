@@ -70,7 +70,16 @@ jobs:
             file="native/target/KinoWeft-$VERSION_LABEL-$platform.$SUFFIX"
             test -s "$file"
             mv "$file" output/
+            if [[ $platform == darwin-arm64 ]]; then
+              cli_binary="native/target/aarch64-apple-darwin/release/kinoweft-cli"
+            else
+              cli_binary="native/target/release/kinoweft-cli"
+            fi
+            bun port/tools/package-clients.ts "$VERSION_LABEL" "$platform" "$cli_binary" output
           done
+          if [[ $PLATFORM == darwin ]]; then
+            node --experimental-strip-types port/tools/package-vsix.ts "$VERSION_LABEL" output
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: desktop-${{ matrix.platform }}
@@ -90,7 +99,7 @@ jobs:
           pattern: desktop-*
           merge-multiple: true
           path: output
-      - name: Publish the six archives and checksums together
+      - name: Publish desktop, one VSIX, and platform CLI archives
         working-directory: output
         env:
           GH_TOKEN: ${{ github.token }}
@@ -99,7 +108,22 @@ jobs:
           set -euo pipefail
           version=${GITHUB_REF_NAME#v}
           [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+(-insider)?$ ]]
-          files=(KinoWeft-"$version"-{darwin,win32}-{arm64,x64}.zip KinoWeft-"$version"-linux-{arm64,x64}.AppImage)
+          files=(
+            KinoWeft-"$version"-darwin-arm64.zip
+            KinoWeft-"$version"-darwin-x64.zip
+            KinoWeft-"$version"-win32-arm64.zip
+            KinoWeft-"$version"-win32-x64.zip
+            KinoWeft-"$version"-linux-arm64.AppImage
+            KinoWeft-"$version"-linux-x64.AppImage
+            KinoWeft-VSCode-"$version".vsix
+            KinoWeft-CLI-"$version"-darwin-arm64.tar.gz
+            KinoWeft-CLI-"$version"-darwin-x64.tar.gz
+            KinoWeft-CLI-"$version"-win32-arm64.zip
+            KinoWeft-CLI-"$version"-win32-x64.zip
+            KinoWeft-CLI-"$version"-linux-arm64.tar.gz
+            KinoWeft-CLI-"$version"-linux-x64.tar.gz
+          )
+          for file in "${files[@]}"; do test -s "$file"; done
           sha256sum "${files[@]}" > SHA256SUMS
           flags=(--latest)
           if [[ $version == *-insider ]]; then flags=(--prerelease --latest=false); fi

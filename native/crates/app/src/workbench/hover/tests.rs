@@ -1043,3 +1043,16 @@ fn hover_links_take_the_hover_link_color_only_when_it_is_set(cx: &mut TestAppCon
     let rgb = gpui::rgb;
     assert_eq!(colors, [[rgb(0x123456), rgb(0x654321), rgb(0x123456)], [rgb(0xabcdef), rgb(0xabcdef), rgb(0x123456)]]);
 }
+
+#[gpui::test]
+fn multiline_extension_hover_measures_the_widest_line(cx: &mut TestAppContext) {
+    let (_workbench, cx) = open_workbench("hover-multiline", cx);
+    cx.update(|window, _| {
+        for italic in [false, true] {
+            let widest = super::text_width("KinoWeft Chat", italic, window);
+            assert_eq!(super::text_width("AI\r\nKinoWeft Chat\n\nAI\n", italic, window), widest);
+            assert_eq!(super::text_width("\n", italic, window), 0.);
+        }
+        assert_eq!(super::wrapped_lines("AI\nKinoWeft Chat", window), 2);
+    });
+}

@@ -194,10 +194,10 @@ function packageNotice(name: string, path: string) {
 }
 
 // The license files at the root of each registry crate `crate` links (its normal dependencies, transitively).
-async function crateNotices(crate: string) {
+export async function crateNotices(crate: string, target?: string) {
 	type Package = { id: string; name: string; version: string; license: string; repository: string | null; source: string | null; manifest_path: string };
 	type Node = { id: string; deps: { pkg: string; dep_kinds: { kind: string | null }[] }[] };
-	const metadata: { packages: Package[]; resolve: { nodes: Node[] } } = JSON.parse(await Bun.$`cargo metadata --format-version 1 --locked`.cwd(join(root, 'native')).text());
+	const metadata: { packages: Package[]; resolve: { nodes: Node[] } } = JSON.parse(await Bun.$`cargo metadata --format-version 1 --locked ${target ? ['--filter-platform', target] : []}`.cwd(join(root, 'native')).text());
 	const packages = new Map(metadata.packages.map(pkg => [pkg.id, pkg]));
 	const deps = new Map(metadata.resolve.nodes.map(node => [node.id, node.deps]));
 	const linked = new Set<string>();

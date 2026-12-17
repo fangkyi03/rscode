@@ -269,6 +269,10 @@ impl Workbench {
     /// none while it fits. The target fills the text's box and measures the text in its style.
     pub(super) fn cut_off_text_hover(&self, id: impl Into<ElementId>, text: SharedString, options: HoverOptions) -> impl IntoElement {
         let content = move |bounds: Bounds<Pixels>, window: &mut Window| {
+            // The single-row label clips every line after the first.
+            if text.contains('\n') {
+                return HoverContent::Text(text.to_string());
+            }
             let style = window.text_style();
             let run = TextRun { len: text.len(), font: style.font(), color: style.color, background_color: None, underline: None, strikethrough: None };
             let width = window.text_system().shape_line(text.clone(), style.font_size.to_pixels(window.rem_size()), &[run], None).width;
@@ -642,7 +646,7 @@ impl Workbench {
         if preview {
             content_width += text_width(" (", false, window) + text_width("preview", true, window) + text_width(" )", false, window) + FONT_SIZE;
         }
-        let mut content_height = LINE_HEIGHT;
+        let mut content_height = if is_markdown { LINE_HEIGHT } else { hover.text.split('\n').count() as f32 * LINE_HEIGHT };
         // `.markdown-hover > .hover-contents`: max-width 500px, word-wrap.
         let wraps = !is_markdown && !preview && language_status.is_none();
         // Only text past the max width wraps: one that fits keeps its line in a box of its rounded width.
@@ -992,6 +996,10 @@ fn next_tab_stop(focused_link: Option<usize>, links: usize, backward: bool) -> O
 }
 
 pub(super) fn text_width(text: &str, italic: bool, window: &Window) -> f32 {
+    // GPUI shape_line accepts a single line. Extension tooltips can contain hard breaks.
+    if text.contains('\n') {
+        return text.lines().map(|line| text_width(line, italic, window)).fold(0., f32::max);
+    }
     let mut font = window.text_style().font();
     if italic {
         font.style = gpui::FontStyle::Italic;
