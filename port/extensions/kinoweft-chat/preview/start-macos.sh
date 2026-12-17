@@ -42,9 +42,24 @@ codesign --force --sign - --timestamp=none "$NEXT"
 codesign --verify "$NEXT"
 diff -qr "$LOCAL/dist" "$NEXT/$EXT/dist"
 cmp "$LOCAL/$CLI" "$NEXT/$EXT/$CLI"
-version=$(cat "$NEXT/$EXT/dist/"{extension.cjs,index.js,index.css,bridge.js} "$NEXT/$EXT/$CLI" "$NEXT/$EXT/package.json" | shasum -a 256 | cut -c1-16)
-# macOS limits Unix domain socket paths to 103 bytes plus the terminating NUL.
-profile="$HOME/.kinoweft-preview/$version"
+build_id() {
+  local base="$1/$EXT"
+  cat "$base/dist/"{extension.cjs,index.js,index.css,bridge.js} "$base/$CLI" "$base/package.json" | shasum -a 256 | cut -c1-16
+}
+version=$(build_id "$NEXT")
+# Pin this checkout to its existing data directory. Never copy a live SQLite database.
+# Keep the short ID for the macOS Unix socket path limit.
+profile_id=$checkout
+if [[ -f "$RUNTIME/profile-id" ]]; then
+  profile_id=$(cat "$RUNTIME/profile-id")
+  [[ "$profile_id" =~ ^[a-f0-9]{16}$ ]] || { echo '预览配置标识无效。' >&2; exit 1; }
+elif [[ -f "$APP/$EXT/dist/bridge.js" && -f "$APP/$EXT/$CLI" ]]; then
+  prior=$(build_id "$APP")
+  if [[ -d "$HOME/.kinoweft-preview/$prior/User" ]]; then profile_id=$prior; fi
+fi
+printf '%s\n' "$profile_id" > "$STAGE/profile-id"
+mv "$STAGE/profile-id" "$RUNTIME/profile-id"
+profile="$HOME/.kinoweft-preview/$profile_id"
 chat_ready() {
   local database="$profile/User/globalStorage/kinoweft.kinoweft-chat/chat.sqlite3"
   [[ -f "$database" ]] && lsof -t "$database" >/dev/null 2>&1
@@ -53,7 +68,7 @@ if [[ ${PREVIEW_INSTALL_ONLY:-0} != 1 ]]; then
   mkdir -p "$profile"
   reuse=''
   if [[ $# == 0 && -d "$APP/$EXT" ]] && chat_ready && cmp -s "$APP/Contents/MacOS/rscode" "$NEXT/Contents/MacOS/rscode" && diff -qr "$NEXT/$EXT" "$APP/$EXT" >/dev/null; then
-    reuse=$version
+    reuse=$profile_id
   fi
   /usr/bin/osascript -l JavaScript preview/instances.js \
     "$TEMPLATE/Contents/MacOS/rscode" "$HOME/.kinoweft-preview" "$PWD/.cache/kiro/local-profile" '' >/dev/null
