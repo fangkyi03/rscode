@@ -14,7 +14,8 @@
     history = [],
     lastError = '',
     scope,
-    launchCount = 0
+    launchCount = 0,
+    switching
   const uid = () => crypto.randomUUID?.() || Math.random().toString(36).slice(2)
   const emit = (message) =>
     window.dispatchEvent(
@@ -80,7 +81,7 @@
       usage: usage(row),
     },
   })
-  const result = (error = '') => {
+  const result = (error = '', turns = 1) => {
     sending = false
     started = false
     io({
@@ -89,13 +90,19 @@
       is_error: !!error,
       errors: error ? [error] : [],
       result: error,
-      num_turns: 1,
-      usage: usage(state.rows.at(-1)),
+      num_turns: turns,
+      usage: usage(turns ? state.rows.at(-1) : undefined),
       duration_ms: 0,
       total_cost_usd: 0,
     })
   }
   function init() {
+    const deferred = switching?.messages ?? []
+    switching = undefined
+    started = sending = false
+    pending = undefined
+    lastError = ''
+    seen.clear()
     call('engine_surface_state', { available: false })
     io({
       type: 'system',
@@ -111,9 +118,19 @@
       agents: [],
       plugins: [],
     })
+    sync()
+    // The Webview enters busy state on init, including when only replaying saved messages.
+    if (
+      state.phase === 'idle' &&
+      !state.error &&
+      !state.pending &&
+      !deferred.some((m) => m.type === 'io_message')
+    )
+      result('', 0)
+    for (const message of deferred) web(message)
   }
   function sync() {
-    if (!channel) return
+    if (!channel || switching) return
     if (state.phase !== 'idle') started = true
     for (const row of state.rows) {
       if (seen.has(row.id)) continue
@@ -154,24 +171,46 @@
     lastError = state.error || ''
   }
   function web(m) {
+    if (m.type === 'close_channel') {
+      if (channel === m.channelId) {
+        channel = ''
+        switching = undefined
+      }
+      return
+    }
     if (m.type === 'launch_claude') {
       channel = m.channelId
+      const subsequent = launchCount++ > 0
       if (m.resume && m.resume !== state.session.id) {
+        switching = { target: m.resume, messages: [] }
         action('load', { id: m.resume })
         return
       }
-      if (launchCount++ && !m.resume && state.rows.length) {
+      if (subsequent && !m.resume && state.rows.length) {
+        switching = { messages: [] }
         action('new')
         return
       }
       queueMicrotask(() => {
-        init()
-        sync()
+        if (channel === m.channelId) init()
       })
       return
     }
     if (m.type === 'interrupt_claude') {
-      if (channel === m.channelId) action('stop')
+      if (channel === m.channelId) {
+        if (switching) switching.messages.length = 0
+        else action('stop')
+      }
+      return
+    }
+    // Never forward a prompt or model change to the session we are leaving.
+    if (
+      switching &&
+      m.channelId === channel &&
+      (m.type === 'io_message' ||
+        ['set_model', 'set_permission_mode', 'apply_settings', 'set_thinking_level'].includes(m.request?.type))
+    ) {
+      switching.messages.push(m)
       return
     }
     if (
@@ -240,10 +279,14 @@
         if (!r.ifArchived)
           action('sessions', { ids: r.sessionIds, op: type === 'archive_sessions' ? 'archive' : 'restore' })
         return send({ sessionIds: r.ifArchived ? [] : r.sessionIds })
-      case 'set_model':
-        if (state.models.some((v) => v.id === r.model)) action('model', { model: 'cloud:' + r.model })
-        else return send({ type: 'error', error: '模型不可用' })
-        break
+      case 'set_model': {
+        const id = typeof r.model === 'string' ? r.model : r.model?.value
+        if (!state.models.some((v) => v.id === id)) return send({ type: 'error', error: '模型不可用' })
+        action('model', { model: 'cloud:' + id })
+        return send({ applied: { model: id } })
+      }
+      case 'get_applied_settings':
+        return send({ applied: { model: model(), effort: state.effort } })
       case 'set_permission_mode':
         if (!['default', 'acceptEdits', 'plan'].includes(r.mode)) return send({ isDeclined: true })
         action('mode', { mode: { default: 'agent', acceptEdits: 'edits', plan: 'plan' }[r.mode] })
@@ -270,9 +313,13 @@
       case 'get_session_request': {
         const item = history.find((x) => x.id === r.sessionId)
         if (!item) return send({ type: 'error', error: '未找到会话' })
-        action('load', { id: item.id })
+        // Opening a transcript is followed by a channel launch. Only the launch switches the host.
         return send({ session: { ...item, messages: [] }, messages: [] })
       }
+      case 'get_lost_prompts':
+        return send({ lost: [] })
+      case 'engine_ui_detach':
+        return send({})
       case 'generate_session_title':
         return send({ title: state.session.title })
       case 'is_process_idle':
@@ -334,6 +381,7 @@
         location.reload()
         return
       }
+      if (switching?.target && state.session.id !== switching.target) return
       if (!loaded) {
         if (state.auth?.stage === 'restoring' || state.loading) return
         if (!state.profile) {
@@ -346,16 +394,17 @@
         load()
         return
       }
-      if (old?.session.id !== state.session.id) {
-        seen.clear()
-        if (channel) init()
-      }
       if (old?.session.model !== state.session.model) call('update_state', { state: config() })
-      sync()
+      if (old?.session.id !== state.session.id && channel) init()
+      else sync()
     } else if (m.type === 'history' && m.request === 'panel') {
+      if (m.session && state.session.id !== m.session) return
       history = m.items
       const sessions = history.map((h) => ({
         id: h.id,
+        isCurrentWorkspace: true,
+        lastActivity: h.updated,
+        archived: !!h.archived,
         sessionId: h.id,
         summary: h.title,
         title: h.title,

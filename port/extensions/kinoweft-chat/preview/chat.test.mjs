@@ -110,3 +110,119 @@ for (const width of [330, 640])
     await page.getByText('Claude Code', { exact: true }).first().waitFor()
     assert.match(await page.locator('body').innerText(), /Keep Claude Code unchanged/)
   })
+
+test('blank sessions start idle and each model choice stays in the same chat', async (t) => {
+  const { page, update } = await panel(t, 390)
+  await update({})
+  const input = page.getByLabel('Message input', { exact: true })
+  await input.waitFor()
+  await page.getByLabel('Send message', { exact: true }).waitFor()
+  assert.match(await input.getAttribute('data-placeholder'), /KinoWeft/)
+  const rows = []
+  for (const [i, m] of models.entries()) {
+    const session = { ...initial.session, model: `cloud:${m.id}` }
+    if (i) {
+      await page.getByTitle('Switch model').click()
+      await page.getByText(m.name, { exact: true }).last().click()
+      await page.waitForFunction(
+        (model) => sent.some((a) => a.type === 'model' && a.model === model),
+        session.model,
+      )
+      await update({ session, rows })
+    }
+    await input.fill(`question ${i}`)
+    await input.press('Enter')
+    await page.waitForFunction((count) => sent.filter((a) => a.type === 'send').length === count, i + 1)
+    rows.push({ id: `u${i}`, role: 'user', text: `question ${i}` })
+    await update({ session, rows, phase: 'thinking' })
+    await page.getByLabel('Stop', { exact: true }).waitFor()
+    rows.push({ id: `a${i}`, role: 'assistant', text: `answer ${i}`, model: session.model })
+    await update({ session, rows })
+    await page.getByText(`answer ${i}`, { exact: true }).first().waitFor()
+    await page.getByLabel('Send message', { exact: true }).waitFor()
+  }
+  assert.deepEqual(await page.evaluate(() => sent.filter((a) => a.type === 'send').map((a) => a.session)), [
+    'one',
+    'one',
+    'one',
+  ])
+  for (const i of [0, 1, 2]) assert.equal(await page.getByText(`answer ${i}`, { exact: true }).count(), 1)
+})
+
+test('resume one workspace session once, restore its model and start another clean session', async (t) => {
+  const { page, update } = await panel(t, 430)
+  await update({})
+  const session = {
+    id: 'two',
+    title: 'Earlier chat',
+    model: 'cloud:model-1',
+    mode: 'agent',
+    updated: Date.now(),
+    count: 2,
+  }
+  const rows = [
+    { role: 'user', text: 'Earlier question', id: 'u' },
+    { role: 'assistant', text: 'Earlier answer', id: 'a' },
+  ]
+  await page.getByLabel('Session history', { exact: true }).click()
+  await page.waitForFunction(() => sent.some((a) => a.type === 'history'))
+  await page.evaluate(
+    (item) =>
+      dispatchEvent(
+        new MessageEvent('message', {
+          data: { type: 'history', request: 'panel', session: 'one', items: [item] },
+        }),
+      ),
+    session,
+  )
+  await page.getByText(session.title, { exact: true }).first().click()
+  await page.waitForFunction(() => sent.some((a) => a.type === 'load'))
+  await update({ session, rows })
+  await page.getByText('Earlier answer', { exact: true }).waitFor()
+  await page.getByLabel('Send message', { exact: true }).waitFor()
+  assert.equal(await page.getByTitle('Switch model').innerText(), models[1].name)
+  assert.deepEqual(await page.evaluate(() => sent.filter((a) => a.type === 'load').map((a) => a.id)), ['two'])
+  await page.getByLabel('New session', { exact: true }).click()
+  await page.waitForFunction(() => sent.some((a) => a.type === 'new' && a.session === 'two'))
+  await update({ session: { ...initial.session, id: 'three' } })
+  await page.getByLabel('Send message', { exact: true }).waitFor()
+  assert.doesNotMatch(await page.locator('body').innerText(), /Earlier (question|answer)/)
+})
+
+test('a prompt sent during history loading only reaches the new conversation', async (t) => {
+  const { page, update } = await panel(t, 420)
+  await update({})
+  const session = {
+    ...initial.session,
+    id: 'target',
+    title: 'Saved conversation',
+    count: 1,
+    updated: Date.now(),
+  }
+  await page.getByLabel('Session history', { exact: true }).click()
+  await page.waitForFunction(() => sent.some((a) => a.type === 'history'))
+  await page.evaluate(
+    (item) =>
+      dispatchEvent(
+        new MessageEvent('message', {
+          data: { type: 'history', request: 'panel', session: 'one', items: [item] },
+        }),
+      ),
+    session,
+  )
+  await page.getByText(session.title, { exact: true }).first().click()
+  await page.waitForFunction(() => sent.some((a) => a.type === 'load'))
+  const input = page.getByLabel('Message input', { exact: true })
+  await input.fill('for target only')
+  await input.press('Enter')
+  await page.getByText('for target only', { exact: true }).first().waitFor({ state: 'attached' })
+  await update({ rows: [{ id: 'private', role: 'assistant', text: 'unrelated previous reply' }] })
+  assert.equal(await page.evaluate(() => sent.some((a) => a.type === 'send')), false)
+  await update({ session, rows: [{ role: 'assistant', id: 'saved', text: 'Correct thread' }] })
+  await page.waitForFunction(() => sent.some((a) => a.type === 'send'))
+  assert.deepEqual(
+    await page.evaluate(() => sent.filter((a) => a.type === 'send').map((a) => [a.session, a.text])),
+    [['target', 'for target only']],
+  )
+  assert.doesNotMatch(await page.locator('body').innerText(), /unrelated previous reply/)
+})
