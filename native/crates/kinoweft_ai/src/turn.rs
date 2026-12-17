@@ -101,7 +101,11 @@ impl Turn<'_> {
             }
             Mode::Ask => "You are KinoWeft, a coding assistant.",
         };
-        let system_text = format!("{system}\n{}", self.policy.guidance);
+        let system_text = format!(
+            "{}\n{}",
+            self.policy.system_prompt.as_deref().unwrap_or(system),
+            self.policy.guidance
+        );
         let system = system_text.as_str();
         if t.mode == Mode::Agent {
             self.run_hooks("UserPromptSubmit", None)?

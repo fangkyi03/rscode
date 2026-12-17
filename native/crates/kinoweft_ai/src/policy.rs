@@ -16,14 +16,25 @@ use std::{
 pub struct ToolPolicy {
     pub allow: Vec<String>,
     pub deny: Vec<String>,
+    /// When set, only these built-in tools are exposed. `Some(vec![])` is the
+    /// Claude CLI equivalent of `--tools ""`.
+    pub tool_filter: Option<Vec<String>>,
     pub read: bool,
     pub edits: bool,
     pub hooks: bool,
     pub guidance: String,
+    /// Replaces the built-in assistant system prompt for Claude-compatible
+    /// `--system-prompt` invocations. Kept in the operator policy so it is
+    /// never accepted from project files or model output.
+    pub system_prompt: Option<String>,
 }
 impl ToolPolicy {
     pub fn enabled(&self, name: &str) -> bool {
         !self.deny.iter().any(|s| s == name)
+            && self
+                .tool_filter
+                .as_ref()
+                .is_none_or(|tools| tools.iter().any(|s| s == name))
             && (self.allow.is_empty() || self.allow.iter().any(|s| s == name))
     }
     pub fn preapproved(&self, name: &str, path: &str) -> bool {

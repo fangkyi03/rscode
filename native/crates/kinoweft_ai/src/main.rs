@@ -27,11 +27,14 @@ const HELP: &str = r#"KinoWeft CLI · 织序
   kinoweft-cli chat [选项] [问题]                   交互式会话或单次提问
   kinoweft-cli serve --stdio --workspace PATH --mode MODE
 
-选项  --model ID  --effort LEVEL  --mode ask|plan|agent  --workspace PATH
+选项  --model ID  --effort LEVEL  --mode ask|edits|plan|agent  --workspace PATH
       --resume ID  --continue  -p, --print  --output-format text|json|stream-json
       --max-turns N   --max-points N   --help   --version
       --input-format stream-json    --fork-session   --name 标题
       --agent NAME   --project-rules   --append-system-prompt TEXT   --file PATH
+      --system-prompt TEXT   --no-session-persistence
+      --tools LIST   --fallback-model ID[,ID...]   --session-id UUID
+      --permission-mode manual|acceptEdits|auto|dontAsk|plan
       --allowed-tools LIST   --disallowed-tools LIST   --allow-read   --accept-edits   --hooks
 
 命令  /model  /effort  /ask  /plan  /agent  /new  /history  /resume  /fork  /compact
@@ -119,6 +122,48 @@ fn show_history(history: &History, term: &str) -> Result<()> {
     }
     Ok(())
 }
+fn tool_token(value: &str) -> bool {
+    matches!(
+        value,
+        "read_file"
+            | "list_files"
+            | "search"
+            | "glob"
+            | "read_notebook"
+            | "edit_notebook"
+            | "write_file"
+            | "edit_file"
+            | "delete_file"
+            | "run_command"
+            | "skill"
+            | "mcp"
+            | "plugin"
+            | "Read"
+            | "Edit"
+            | "Write"
+            | "Bash"
+            | "Glob"
+            | "Grep"
+            | "Notebook"
+    ) || value.contains('(')
+}
+fn expand_tool(name: &str) -> Vec<String> {
+    match name {
+        "Read" => ["read_file", "list_files", "search", "glob", "read_notebook"]
+            .into_iter()
+            .map(String::from)
+            .collect(),
+        "Edit" => ["edit_file", "write_file", "edit_notebook"]
+            .into_iter()
+            .map(String::from)
+            .collect(),
+        "Write" => vec!["write_file".into()],
+        "Bash" => vec!["run_command".into()],
+        "Glob" => vec!["glob".into()],
+        "Grep" => vec!["search".into()],
+        other => vec![other.to_owned()],
+    }
+}
 fn account(client: &Client, command: &str) -> Result<()> {
     match command {
         "checkin" => {
@@ -168,6 +213,11 @@ struct Options {
     fork: bool,
     title: Option<String>,
     rules: bool,
+    permission_mode: Option<String>,
+    no_session_persistence: bool,
+    session_id: Option<String>,
+    tools: Option<String>,
+    fallback_models: Vec<String>,
     permissions: ToolPolicy,
     workspace: PathBuf,
     model: Option<String>,
@@ -190,7 +240,7 @@ impl Options {
             ..Self::default()
         };
         let mut words = vec![];
-        let mut it = args.iter();
+        let mut it = args.iter().peekable();
         while let Some(a) = it.next() {
             let mut value = || it.next().cloned().context("选项缺少参数");
             match a.as_str() {
@@ -212,19 +262,78 @@ impl Options {
                 "--agent" => o.role = Some(value()?),
                 "--file" => o.files.push(value()?),
                 "--project-rules" => o.rules = true,
+                "--permission-mode" => {
+                    let mode = value()?;
+                    ensure!(
+                        matches!(
+                            mode.as_str(),
+                            "manual" | "acceptEdits" | "auto" | "dontAsk" | "plan"
+                        ),
+                        "权限模式应为 manual、acceptEdits、auto、dontAsk 或 plan"
+                    );
+                    o.permission_mode = Some(mode);
+                }
                 "--append-system-prompt" => {
                     o.permissions.add("Operator instructions", &value()?)?
+                }
+                "--system-prompt" => {
+                    let prompt = value()?;
+                    ensure!(prompt.len() <= 100_000, "系统提示词过长");
+                    o.permissions.system_prompt = Some(prompt);
+                }
+                "--no-session-persistence" => o.no_session_persistence = true,
+                "--session-id" => {
+                    let id = value()?;
+                    ensure!(
+                        uuid::Uuid::parse_str(&id).is_ok(),
+                        "--session-id 需要有效的 UUID"
+                    );
+                    o.session_id = Some(id);
+                }
+                "--tools" => {
+                    let mut raw = value()?;
+                    while it
+                        .peek()
+                        .is_some_and(|next| !next.starts_with('-') && tool_token(next))
+                    {
+                        raw.push(' ');
+                        raw.push_str(it.next().expect("peeked argument"));
+                    }
+                    ensure!(
+                        raw == "default" || raw.is_empty() || raw.split([',', ' ']).all(tool_token),
+                        "--tools 需要 default 或工具名称列表"
+                    );
+                    o.tools = Some(raw);
+                }
+                "--fallback-model" => {
+                    let raw = value()?;
+                    let names = raw
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                        .collect::<Vec<_>>();
+                    ensure!(!names.is_empty(), "--fallback-model 不能为空");
+                    o.fallback_models.extend(names);
                 }
                 "--allow-read" => o.permissions.read = true,
                 "--accept-edits" => o.permissions.edits = true,
                 "--hooks" => o.permissions.hooks = true,
                 "--allowed-tools" | "--allowedTools" | "--disallowed-tools"
                 | "--disallowedTools" => {
-                    let raw = value()?;
+                    let mut raw = value()?;
+                    while it
+                        .peek()
+                        .is_some_and(|next| !next.starts_with('-') && tool_token(next))
+                    {
+                        let next = it.next().expect("peeked argument");
+                        raw.push(' ');
+                        raw.push_str(next);
+                    }
                     let names = raw
                         .split([',', ' '])
                         .filter(|s| !s.is_empty())
-                        .map(str::to_owned)
+                        .flat_map(expand_tool)
                         .collect::<Vec<_>>();
                     ensure!(
                         !names.is_empty()
@@ -273,6 +382,10 @@ impl Options {
             !o.fork || o.resume.is_some(),
             "--fork-session 需要 --resume 或 --continue"
         );
+        ensure!(
+            o.session_id.is_none() || o.resume.is_none(),
+            "--session-id 不能与 --resume 或 --continue 同时使用"
+        );
         Ok(o)
     }
 }
@@ -280,14 +393,31 @@ fn parse_mode(s: &str) -> Result<Mode> {
     Ok(match s {
         "ask" => Mode::Ask,
         "plan" => Mode::Plan,
-        "agent" => Mode::Agent,
-        _ => bail!("模式应为 ask、plan 或 agent"),
+        "agent" | "edits" => Mode::Agent,
+        _ => bail!("模式应为 ask、edits、plan 或 agent"),
     })
 }
 fn resolve<'a>(models: &'a [Model], key: &str) -> Result<&'a Model> {
+    if let Some(model) = models.iter().find(|m| m.id == key) {
+        return Ok(model);
+    }
+    let alias = key.trim().to_ascii_lowercase();
+    ensure!(!alias.is_empty(), "模型不可用，请使用 models 查看列表");
+    let matches = |m: &&Model| {
+        let id = m.id.to_ascii_lowercase();
+        let name = m.name.to_ascii_lowercase();
+        match alias.as_str() {
+            "sonnet" | "claude" => id.contains("claude") || name.contains("claude"),
+            "opus" => id.contains("opus") || name.contains("opus"),
+            "haiku" => id.contains("haiku") || name.contains("haiku"),
+            "gemini" => id.contains("gemini") || name.contains("gemini"),
+            "gpt" => id.starts_with("gpt") || id.contains("/gpt") || name.starts_with("gpt"),
+            _ => false,
+        }
+    };
     models
         .iter()
-        .find(|m| m.id == key)
+        .find(matches)
         .context("模型不可用，请使用 models 查看列表")
 }
 fn level(m: &Model, effort: &str) -> Result<Option<String>> {
@@ -432,15 +562,62 @@ fn run() -> Result<()> {
     } else {
         &args
     })?;
-    // Non-interactive scripts still explicitly opt in to unattended reads.
-    if io::stdin().is_terminal() && !o.one_shot {
+    ensure!(
+        !o.no_session_persistence || (o.one_shot && o.resume.is_none() && !o.fork),
+        "--no-session-persistence 只适用于新的 --print 会话"
+    );
+    match o.permission_mode.as_deref() {
+        Some("acceptEdits") => o.permissions.edits = true,
+        Some("auto") => {
+            o.permissions.read = true;
+            o.permissions.edits = true;
+        }
+        Some("dontAsk") => {
+            o.permissions.read = false;
+            o.permissions.edits = false;
+        }
+        Some("plan") => o.mode = Some("plan".into()),
+        Some("manual") | None => {}
+        Some(_) => unreachable!("permission mode validated during parsing"),
+    }
+    if let Some(raw) = &o.tools {
+        if raw == "default" {
+            o.permissions.tool_filter = None;
+        } else {
+            o.permissions.tool_filter = Some(
+                raw.split([',', ' '])
+                    .filter(|s| !s.is_empty())
+                    .flat_map(expand_tool)
+                    .collect(),
+            );
+        }
+    }
+    if o.mode.as_deref() == Some("edits") {
+        o.permissions.edits = true;
+        o.mode = Some("agent".into());
+    }
+    // Interactive sessions read files by default, except Claude's dontAsk mode.
+    if io::stdin().is_terminal()
+        && !o.one_shot
+        && !matches!(o.permission_mode.as_deref(), Some("dontAsk"))
+    {
         o.permissions.read = true;
     }
     let mut policy = WorkspacePolicy::ask(&o.workspace)?;
     policy.allow_network = true;
     let user = client.profile()?.user;
+    let history_root;
+    let _transient_history;
+    if o.no_session_persistence {
+        let temp = tempfile::tempdir().context("无法创建临时会话目录")?;
+        history_root = temp.path().to_path_buf();
+        _transient_history = Some(temp);
+    } else {
+        history_root = dir.clone();
+        _transient_history = None;
+    }
     let history = History::new(
-        &dir,
+        &history_root,
         &format!("{}/{}", gateway.origin(), user.id),
         &policy.root.to_string_lossy(),
     );
@@ -463,7 +640,11 @@ fn run() -> Result<()> {
         };
         history.load(&id)?
     } else {
-        Thread::new(&default, Mode::Agent)
+        let mut thread = Thread::new(&default, Mode::Agent);
+        if let Some(id) = &o.session_id {
+            thread.id = id.clone();
+        }
+        thread
     };
     if o.fork {
         t = t.branch(t.entries.len())
@@ -489,7 +670,25 @@ fn run() -> Result<()> {
         }
     }
     if let Some(id) = o.model {
-        t.model = id
+        if let Ok(model) = resolve(&models, &id) {
+            t.model = model.id.clone();
+        } else if let Some(model) = o
+            .fallback_models
+            .iter()
+            .find_map(|fallback| resolve(&models, fallback).ok())
+        {
+            t.model = model.id.clone();
+        } else {
+            bail!("模型不可用，请使用 models 查看列表")
+        }
+    }
+    if resolve(&models, &t.model).is_err() {
+        for fallback in &o.fallback_models {
+            if let Ok(model) = resolve(&models, fallback) {
+                t.model = model.id.clone();
+                break;
+            }
+        }
     }
     if let Some(m) = o.mode {
         t.mode = parse_mode(&m)?
@@ -521,9 +720,9 @@ fn run() -> Result<()> {
                 break;
             };
             if let Some(id) = msg.model {
-                resolve(&models, &id)?;
-                if id != t.model {
-                    t.model = id;
+                let model = resolve(&models, &id)?;
+                if model.id != t.model {
+                    t.model = model.id.clone();
                     effort = None
                 }
             }
@@ -576,8 +775,8 @@ fn run() -> Result<()> {
                     list(&models)
                 }
                 "/model" => {
-                    if resolve(&models, arg).is_ok() {
-                        t.model = arg.into();
+                    if let Ok(model) = resolve(&models, arg) {
+                        t.model = model.id.clone();
                         effort = None
                     } else {
                         eprintln!("未找到此模型")
@@ -659,7 +858,10 @@ fn run() -> Result<()> {
             }
             Update::Saved(_) => (),
             Update::Approval(preview, tx) => {
-                let allow = if interactive {
+                let allow = if matches!(o.permission_mode.as_deref(), Some("dontAsk")) {
+                    eprintln!("已拒绝需要交互确认的操作（dontAsk）");
+                    false
+                } else if interactive {
                     eprintln!("\n{}", clean(&preview));
                     prompt("允许这次操作？[y/N] ")
                         .ok()
@@ -732,4 +934,84 @@ fn run() -> Result<()> {
     }
     ensure!(!failures, "部分消息处理失败");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(parts: &[&str]) -> Vec<String> {
+        parts.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn parses_claude_permission_and_tool_aliases() {
+        let options = Options::parse(&args(&[
+            "--permission-mode",
+            "acceptEdits",
+            "--allowed-tools",
+            "Read",
+            "Edit",
+            "--disallowed-tools",
+            "Bash",
+            "-p",
+            "inspect",
+        ]))
+        .unwrap();
+        assert_eq!(options.permission_mode.as_deref(), Some("acceptEdits"));
+        assert!(options.permissions.allow.contains(&"read_file".to_owned()));
+        assert!(options.permissions.allow.contains(&"edit_file".to_owned()));
+        assert!(options.permissions.deny.contains(&"run_command".to_owned()));
+        assert!(options.one_shot);
+        assert_eq!(options.text, "inspect");
+    }
+
+    #[test]
+    fn parses_system_prompt_session_and_tools() {
+        let id = uuid::Uuid::new_v4().to_string();
+        let options = Options::parse(&args(&[
+            "--system-prompt",
+            "Use concise answers",
+            "--no-session-persistence",
+            "--session-id",
+            &id,
+            "--tools",
+            "Read",
+            "Grep",
+            "--fallback-model",
+            "gpt-fast,gpt-safe",
+            "--print",
+            "hello",
+        ]))
+        .unwrap();
+        assert_eq!(
+            options.permissions.system_prompt.as_deref(),
+            Some("Use concise answers")
+        );
+        assert!(options.no_session_persistence);
+        assert_eq!(options.session_id.as_deref(), Some(id.as_str()));
+        assert_eq!(options.tools.as_deref(), Some("Read Grep"));
+        assert_eq!(
+            options.fallback_models,
+            vec!["gpt-fast".to_owned(), "gpt-safe".to_owned()]
+        );
+    }
+
+    #[test]
+    fn model_aliases_resolve_common_claude_names() {
+        let models = vec![
+            Model {
+                id: "claude-3-7-sonnet".into(),
+                name: "Claude Sonnet".into(),
+                ..Default::default()
+            },
+            Model {
+                id: "gpt-5".into(),
+                name: "GPT".into(),
+                ..Default::default()
+            },
+        ];
+        assert_eq!(resolve(&models, "sonnet").unwrap().id, "claude-3-7-sonnet");
+        assert_eq!(resolve(&models, "gpt").unwrap().id, "gpt-5");
+    }
 }
