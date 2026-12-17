@@ -45,10 +45,38 @@ export class History {
     this.db.exec(`PRAGMA foreign_keys=ON; PRAGMA busy_timeout=3000; PRAGMA journal_mode=WAL;
     CREATE TABLE IF NOT EXISTS memory(scope TEXT PRIMARY KEY, body TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS sessions(scope TEXT,id TEXT,title TEXT,updated INTEGER,archived INTEGER,pinned INTEGER,revision INTEGER,meta TEXT,PRIMARY KEY(scope,id));
+    CREATE TABLE IF NOT EXISTS session_groups(scope TEXT,name TEXT,position INTEGER,PRIMARY KEY(scope,name));
     CREATE TABLE IF NOT EXISTS unread(scope TEXT,session TEXT,PRIMARY KEY(scope,session),FOREIGN KEY(scope,session) REFERENCES sessions(scope,id) ON DELETE CASCADE);
     CREATE INDEX IF NOT EXISTS ordering ON sessions(scope,archived,pinned DESC,updated DESC);
     CREATE TABLE IF NOT EXISTS entries(scope TEXT,session TEXT,ordinal INTEGER,body TEXT,payload TEXT,PRIMARY KEY(scope,session,ordinal),FOREIGN KEY(scope,session) REFERENCES sessions(scope,id) ON DELETE CASCADE);
     CREATE TABLE IF NOT EXISTS edits(scope TEXT,session TEXT,id TEXT,state TEXT,payload TEXT,PRIMARY KEY(scope,session,id),FOREIGN KEY(scope,session) REFERENCES sessions(scope,id) ON DELETE CASCADE);`)
+    // Import groups created before empty folders and manual ordering were supported.
+    if(!this.db.prepare('SELECT 1 FROM session_groups WHERE scope=? LIMIT 1').get(scope)){
+      this.db.prepare(`INSERT OR IGNORE INTO session_groups
+        SELECT scope,json_extract(meta,'$.group'),row_number() OVER (ORDER BY max(updated) DESC)
+        FROM sessions WHERE scope=? AND json_extract(meta,'$.group')<>'' GROUP BY scope,json_extract(meta,'$.group')`).run(scope)
+    }
+  }
+  groups(){return this.db.prepare('SELECT name FROM session_groups WHERE scope=? ORDER BY position,name').all(this.scope).map(row=>String(row.name))}
+  createGroup(name:string,allowExisting=false){
+    name=name.trim();check(name&&name.length<=60,'请输入 1 到 60 个字符的分组名称')
+    const result=this.db.prepare(`INSERT OR IGNORE INTO session_groups SELECT ?,?,coalesce(max(position),0)+1 FROM session_groups WHERE scope=?`).run(this.scope,name,this.scope)
+    check(allowExisting||result.changes===1,'该分组已存在')
+  }
+  swapGroups(a:string,b:string){
+    check(a!==b,'请选择不同分组')
+    this.db.exec('BEGIN IMMEDIATE')
+    try{
+      const pos=this.db.prepare('SELECT position FROM session_groups WHERE scope=? AND name=?')
+      const first=pos.get(this.scope,a),second=pos.get(this.scope,b);check(first&&second,'分组已变化，请刷新列表')
+      const move=this.db.prepare('UPDATE session_groups SET position=? WHERE scope=? AND name=?')
+      move.run(second.position,this.scope,a);move.run(first.position,this.scope,b)
+      this.db.exec('COMMIT')
+    }catch(e){this.db.exec('ROLLBACK');throw e}
+  }
+  editGroup(name:string,value:string,live:Map<string,Session>){
+    const next=value.trim();if(name===next)return
+    this.updateSessions([],{group:next},live,name)
   }
   memory(){return String(this.db.prepare('SELECT body FROM memory WHERE scope=?').get(this.scope)?.body??'')}
   remember(body:string){
@@ -74,6 +102,7 @@ export class History {
     }catch(e){this.db.exec('ROLLBACK');throw e}
   }
   private persist(s:Session){
+    if(s.group&&!s.revision)this.createGroup(s.group,true)
     const updated=Date.now(),v=s.revision+1
     const meta=JSON.stringify({...summary(s),updated,effort:s.effort,plan:s.plan,bookmarks:s.entries.filter(e=>e.bookmark).map(e=>e.id)})
       if(!s.revision)this.db.prepare('INSERT INTO sessions VALUES(?,?,?,?,?,?,?,?)').run(this.scope,s.id,s.title,updated,+s.archived,Number(!!s.pinned),v,meta)
@@ -99,8 +128,8 @@ export class History {
     else this.db.prepare('DELETE FROM unread WHERE scope=? AND session=?').run(this.scope,id)
   }
   // Metadata-only changes must not rewrite messages or change the recent-session order.
-  updateSessions(ids:string[],patch:{archived:boolean}|{unread:boolean}|{group:string},live:Map<string,Session>){
-    check(ids.length>0&&new Set(ids).size===ids.length,'会话选择无效')
+  updateSessions(ids:string[],patch:{archived:boolean}|{unread:boolean}|{group:string},live:Map<string,Session>,source?:string){
+    check(source!==undefined||ids.length>0&&new Set(ids).size===ids.length,'会话选择无效')
     const group='group' in patch?patch.group.trim():''
     check(group.length<=60,'分组名称过长')
     const get=this.db.prepare('SELECT revision,meta FROM sessions WHERE scope=? AND id=?')
@@ -108,6 +137,13 @@ export class History {
     const changes:{session:Session;revision:number;group?:string;archived:boolean}[]=[]
     this.db.exec('BEGIN IMMEDIATE')
     try{
+      if(source!==undefined){
+        check('group' in patch&&this.groups().includes(source),'分组已变化，请刷新列表')
+        check(!group||!this.groups().includes(group),'该分组已存在')
+        ids=this.db.prepare(`SELECT id FROM sessions WHERE scope=? AND json_extract(meta,'$.group')=?`).all(this.scope,source).map(r=>String(r.id))
+        if(group)this.db.prepare('UPDATE session_groups SET name=? WHERE scope=? AND name=?').run(group,this.scope,source)
+        else this.db.prepare('DELETE FROM session_groups WHERE scope=? AND name=?').run(this.scope,source)
+      }else if(group)this.createGroup(group,true)
       for(const id of ids){
         const row=get.get(this.scope,id);check(row,'会话已移除，请刷新列表')
         if('unread' in patch){this.setUnread(id,patch.unread);continue}
@@ -126,10 +162,7 @@ export class History {
     for(const {session,...patch} of changes)Object.assign(session,patch)
   }
   group(sessions:Session[],name:string){
-    const group=name.trim()||undefined
-    check(!group||group.length<=60,'分组名称过长')
-    const copies=sessions.map(s=>({...s,group}))
-    this.commit(copies);sessions.forEach((s,i)=>Object.assign(s,copies[i]))
+    this.updateSessions(sessions.map(s=>s.id),{group:name},new Map(sessions.map(s=>[s.id,s])))
   }
   archiveInactive(days:number,open:string[],now=Date.now()){
     if(![1,2,7,14].includes(days))return

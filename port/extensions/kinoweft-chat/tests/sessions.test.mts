@@ -9,7 +9,7 @@ function fixture(t:TestContext){
  const db=new History(path,'first'),other=new History(path,'second')
  t.after(()=>{db.close();other.close();rmSync(path,{recursive:true,force:true})})
  const items=['idle','current','running','input','unread'].map(title=>{const session=newSession();session.title=title;db.save(session);return session})
- return {db,other,items}
+ return {db,other,items,path}
 }
 test('activity bar filter includes current, running, waiting and unread, and combines filters by union',async t=>{
  const {db,items}=fixture(t);const {filterSessions}=await import('../src/sessions.ts')
@@ -69,4 +69,28 @@ test('step commands stop at boundaries, skip archived sessions and range selecti
  assert.equal(adjacentSession(rows,a.id,-1),undefined);assert.equal(adjacentSession(rows,e.id,1),undefined)
  assert.equal(adjacentSession(rows,'new',1),a.id)
  assert.deepEqual(selectedSessions(rows,[],a.id,d.id,true),[a.id,b.id,c.id,d.id]);assert.deepEqual(selectedSessions(rows,[a.id,c.id],a.id,c.id,false),[c.id])
+})
+
+test('empty groups and custom order survive reopening, filtered moves swap only visible groups',t=>{
+ const {db,other,path}=fixture(t)
+ for(const name of ['first','hidden','last'])db.createGroup(name)
+ assert.throws(()=>db.createGroup(' first '));assert.throws(()=>db.createGroup(' '))
+ db.swapGroups('last','first');assert.deepEqual(db.groups(),['last','hidden','first'])
+ assert.throws(()=>db.swapGroups('first','missing'))
+ const reopened=new History(path,'first');t.after(()=>reopened.close())
+ assert.deepEqual(reopened.groups(),db.groups());assert.deepEqual(other.groups(),[])
+ db.editGroup('hidden','new',new Map());assert.deepEqual(reopened.groups(),['last','new','first'])
+ db.editGroup('new','',new Map());assert.deepEqual(db.groups(),['last','first'])
+})
+test('group edits include archived sessions, preserve dates and roll back on stale live sessions',t=>{
+ const {db,items:[a,b]}=fixture(t),live=new Map([[a.id,a],[b.id,b]])
+ db.group([a,b],'Inbox');db.updateSessions([b.id],{archived:true},live);db.createGroup('Work')
+ const updated=a.updated
+ assert.throws(()=>db.editGroup('Inbox','Work',live))
+ const stale={...b};db.save(b)
+ assert.throws(()=>db.editGroup('Inbox','Review',new Map([[b.id,stale]])))
+ assert.deepEqual(db.groups(),['Inbox','Work']);assert.equal(db.load(a.id).group,'Inbox')
+ db.editGroup('Inbox','Review',live);assert.equal(a.group,'Review');assert.equal(db.load(b.id).group,'Review')
+ db.editGroup('Review','',live);assert.equal(db.load(a.id).group,undefined);assert.equal(db.load(b.id).archived,true)
+ assert.equal(db.load(a.id).updated,updated);assert.deepEqual(db.groups(),['Work'])
 })

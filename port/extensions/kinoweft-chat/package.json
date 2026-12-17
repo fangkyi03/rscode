@@ -73,6 +73,11 @@
       ]
     },
     "commands": [
+      {"command": "kinoweft.newGroup", "title": "新建分组", "category": "KinoWeft", "icon": "$(new-folder)"},
+      {"command": "kinoweft.newGroupSession", "title": "在分组中新建会话", "category": "KinoWeft", "icon": "$(add)"},
+      {"command": "kinoweft.moveGroupUp", "title": "上移分组", "category": "KinoWeft"},
+      {"command": "kinoweft.moveGroupDown", "title": "下移分组", "category": "KinoWeft"},
+      {"command": "kinoweft.archiveMatchingSessions", "title": "归档符合筛选条件的会话", "category": "KinoWeft"},
       {"command": "kinoweft.nextSession", "title": "下一个会话", "category": "KinoWeft"},
       {"command": "kinoweft.previousSession", "title": "上一个会话", "category": "KinoWeft"},
       {"command": "kinoweft.markSessionUnread", "title": "将当前会话标为未读", "category": "KinoWeft"},
@@ -353,6 +358,10 @@
         }
       ],
       "commandPalette": [
+        {"command": "kinoweft.newGroupSession", "when": "false"},
+        {"command": "kinoweft.moveGroupUp", "when": "false"},
+        {"command": "kinoweft.moveGroupDown", "when": "false"},
+        {"command": "kinoweft.archiveMatchingSessions", "when": "false"},
         {"command": "kinoweft.sessionMarkUnread", "when": "false"},
         {"command": "kinoweft.sessionMarkRead", "when": "false"},
         {"command": "kinoweft.sessionCopyId", "when": "false"},
@@ -410,6 +419,7 @@
         }
       ],
       "view/title": [
+        {"command": "kinoweft.newGroup", "when": "view == kinoweft.sessions", "group": "navigation@4"},
         {
           "command": "kinoweft.activeSessions",
           "when": "view == kinoweft.sessions",
@@ -432,10 +442,15 @@
         }
       ],
       "view/item/context": [
+        {"command": "kinoweft.newGroupSession", "when": "view == kinoweft.sessions && viewItem =~ /^group(-|$)/", "group": "1@0"},
+        {"command": "kinoweft.newGroup", "when": "view == kinoweft.sessions && viewItem =~ /^group(-|$)/", "group": "1@1"},
+        {"command": "kinoweft.moveGroupUp", "when": "view == kinoweft.sessions && viewItem =~ /^group-.*up/", "group": "2@4"},
+        {"command": "kinoweft.moveGroupDown", "when": "view == kinoweft.sessions && viewItem =~ /^group-.*down/", "group": "2@5"},
+        {"command": "kinoweft.archiveMatchingSessions", "when": "view == kinoweft.sessions && viewItem =~ /^group-.*matching$/", "group": "3@5"},
         {"command": "kinoweft.sessionMarkUnread", "when": "view == kinoweft.sessions && viewItem =~ /^(grouped|session|archived)$/", "group": "3@2"},
         {"command": "kinoweft.sessionMarkRead", "when": "view == kinoweft.sessions && viewItem =~ /^(grouped|session|archived)$/", "group": "3@3"},
         {"command": "kinoweft.sessionCopyId", "when": "view == kinoweft.sessions && viewItem =~ /^(grouped|session|archived)$/", "group": "3@4"},
-        {"command": "kinoweft.archiveGroup", "when": "view == kinoweft.sessions && viewItem == group", "group": "3@5"},
+        {"command": "kinoweft.archiveGroup", "when": "view == kinoweft.sessions && viewItem =~ /^group-.*all$/", "group": "3@5"},
         {
           "command": "kinoweft.sessionInTab",
           "when": "view == kinoweft.sessions && (viewItem == session || viewItem == grouped)",
@@ -468,12 +483,12 @@
         },
         {
           "command": "kinoweft.renameGroup",
-          "when": "view == kinoweft.sessions && viewItem == group",
+          "when": "view == kinoweft.sessions && viewItem =~ /^group(-|$)/",
           "group": "3@0"
         },
         {
           "command": "kinoweft.removeGroup",
-          "when": "view == kinoweft.sessions && viewItem == group",
+          "when": "view == kinoweft.sessions && viewItem =~ /^group(-|$)/",
           "group": "3@1"
         },
         {

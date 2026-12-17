@@ -2,8 +2,10 @@ import * as vscode from 'vscode'
 import {filterSessions,states,type SessionOperation,type Status} from './sessions.ts'
 import {check,err, type Summary} from './types.ts'
 
-type Item={kind:'session';value:Summary}|{kind:'group';name:string;items:Summary[]}|{kind:'archive'}
+type Item={kind:'session';value:Summary}|{kind:'group';name:string;items:Summary[];above?:string;below?:string;filtered:boolean}|{kind:'archive'}
 type Actions={
+ groups:()=>string[]; newGroup:(name:string)=>void; swap:(a:string,b:string)=>void
+ editGroup:(name:string,value:string)=>void; start:(name:string)=>Promise<void>
  scope:()=>string; current:()=>string; list:(archived:boolean)=>Summary[]; open:(id:string,tab:boolean)=>Promise<void>;
  manage:(id:string,action:string)=>Promise<void>;batch:(ids:string[],op:SessionOperation,name?:string)=>Promise<void>
 }
@@ -18,7 +20,7 @@ export class SessionTree implements vscode.TreeDataProvider<Item>,vscode.Disposa
  constructor(actions:Actions){
    this.actions=actions
    this.view=vscode.window.createTreeView('kinoweft.sessions',{treeDataProvider:this,canSelectMany:true,showCollapseAll:true})
-   for(const name of ['sessionMarkRead','sessionMarkUnread','sessionCopyId','archiveGroup','openSession','sessionInTab','sessionFilter','activeSessions','sessionRename','sessionPin','sessionGroup','sessionArchive','sessionDelete','sessionRestore','renameGroup','removeGroup','sessionFork','sessionUngroup']){
+   for(const name of ['newGroup','newGroupSession','moveGroupUp','moveGroupDown','archiveMatchingSessions','sessionMarkRead','sessionMarkUnread','sessionCopyId','archiveGroup','openSession','sessionInTab','sessionFilter','activeSessions','sessionRename','sessionPin','sessionGroup','sessionArchive','sessionDelete','sessionRestore','renameGroup','removeGroup','sessionFork','sessionUngroup']){
      this.commands.push(vscode.commands.registerCommand('kinoweft.'+name,(item?:Item,selection?:Item[])=>this.act(name,item,selection).catch(e=>vscode.window.showErrorMessage(err(e)))))
    }
  }
@@ -29,7 +31,7 @@ export class SessionTree implements vscode.TreeDataProvider<Item>,vscode.Disposa
     const item=new vscode.TreeItem('已归档',vscode.TreeItemCollapsibleState.Collapsed);item.iconPath=new vscode.ThemeIcon('archive');item.id='archive';return item
    }
    if(node.kind==='group'){
-    const item=new vscode.TreeItem(node.name,vscode.TreeItemCollapsibleState.Expanded);item.id='group:'+node.name;item.contextValue='group';item.description=String(node.items.length);item.iconPath=new vscode.ThemeIcon('folder');return item
+    const item=new vscode.TreeItem(node.name,vscode.TreeItemCollapsibleState.Expanded);item.id='group:'+node.name;item.contextValue=['group',node.above?'up':'',node.below?'down':'',node.filtered?'matching':node.items.length?'all':''].filter(Boolean).join('-');item.description=String(node.items.length);item.iconPath=new vscode.ThemeIcon('folder');return item
    }
    const s=node.value,item=new vscode.TreeItem(s.title||'新会话')
    item.id=s.id;item.contextValue=s.archived?'archived':s.group?'grouped':'session'
@@ -47,9 +49,10 @@ export class SessionTree implements vscode.TreeDataProvider<Item>,vscode.Disposa
    this.view.badge=notify?{value:notify,tooltip:'等待确认或未读的会话'}:undefined
    this.view.description=this.filters.map(f=>states[f]).join(' · ')
    this.view.message=list.length?undefined:this.filters.length?'没有符合条件的会话。':'点击 + 新建会话。'
-   const groups=new Map<string,Summary[]>()
+   const groups=new Map<string,Summary[]>(this.actions.groups().map(name=>[name,[]]))
    for(const s of list)if(s.group){if(!groups.has(s.group))groups.set(s.group,[]);groups.get(s.group)!.push(s)}
-   const rows:Item[]=Array.from(groups,([name,items])=>({kind:'group',name,items}))
+   const names=[...groups.keys()].filter(name=>!this.filters.length||groups.get(name)!.length)
+   const rows:Item[]=names.map((name,i)=>({kind:'group',name,items:groups.get(name)!,above:names[i-1],below:names[i+1],filtered:!!this.filters.length}))
    rows.push(...list.filter(s=>!s.group).map(row));if(!this.filters.length)rows.push({kind:'archive'});return rows
  }
  private async act(name:string,node?:Item,selection?:Item[]){
@@ -61,14 +64,29 @@ export class SessionTree implements vscode.TreeDataProvider<Item>,vscode.Disposa
    if(name==='activeSessions'){
      this.filters=this.filters.includes('active')?this.filters.filter(f=>f!=='active'):[...this.filters,'active'];this.refresh();return
    }
+   if(name==='newGroup'){
+     checkCurrent()
+     const value=await vscode.window.showInputBox({title:'新建分组',placeHolder:'分组名称'})
+     if(!value?.trim())return
+     checkCurrent();this.filters=[];return this.actions.newGroup(value.trim())
+   }
    if(!node||node.kind==='archive')return
    checkCurrent()
    if(node.kind==='group'){
-     if(name==='archiveGroup')return this.actions.batch(node.items.map(s=>s.id),'archive')
+     if(name==='newGroupSession')return this.actions.start(node.name)
+     if(name==='moveGroupUp'&&node.above)return this.actions.swap(node.name,node.above)
+     if(name==='moveGroupDown'&&node.below)return this.actions.swap(node.name,node.below)
+     if(name==='archiveGroup'||name==='archiveMatchingSessions'){
+       const ids=node.items.map(s=>s.id)
+       const current=filterSessions(this.actions.list(false),this.actions.current(),this.filters).filter(s=>s.group===node.name)
+       const members=new Set(current.map(s=>s.id))
+       check(ids.length&&ids.length===members.size&&ids.every(id=>members.has(id)),'筛选结果已变化，请重新选择')
+       return this.actions.batch(ids,'archive')
+     }
      if(name!=='renameGroup'&&name!=='removeGroup')return
      const value=name==='removeGroup'?'':await vscode.window.showInputBox({title:'重命名分组',value:node.name})
-     if(value===undefined)return
-     checkCurrent();return this.actions.batch(this.actions.list(false).filter(s=>s.group===node.name).map(s=>s.id),value.trim()?'group':'ungroup',value)
+     if(value===undefined||name==='renameGroup'&&!value.trim())return
+     checkCurrent();return this.actions.editGroup(node.name,value)
    }
    const {id}=node.value
    if(name==='openSession'||name==='sessionInTab')return this.actions.open(id,name==='sessionInTab')

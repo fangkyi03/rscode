@@ -41,7 +41,23 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
     this.status=vscode.window.createStatusBarItem('kinoweft',vscode.StatusBarAlignment.Right,9);this.status.name='KinoWeft Chat';this.status.command='kinoweft.toggleChat';this.status.text='$(comment-discussion) KinoWeft';this.status.tooltip='打开 AI 聊天';this.status.show()
     this.tree=new SessionTree({
       scope:()=>this.profile&&this.auth.stage==='signedIn'?this.history.scope:'',current:()=>this.currentId||this.remembered,
-      list:archived=>this.profile&&this.auth.stage==='signedIn'?this.summaries('',archived,0,10000):[],
+      list:archived=>this.profile&&this.auth.stage==='signedIn'?this.summaries('',archived,0,-1):[],
+      groups:()=>this.history.groups(),
+      newGroup:name=>{this.history.createGroup(name);this.tree?.refresh()},
+      swap:(a,b)=>{this.history.swapGroups(a,b);this.tree?.refresh()},
+      editGroup:(name,value)=>{
+        const members=[...this.active.values()].filter(r=>r.session.group===name)
+        for(const r of members)this.ensureIdle(r)
+        this.history.editGroup(name,value,new Map(members.map(r=>[r.session.id,r.session])))
+        for(const r of members)if(!r.session.revision)r.session.group=value.trim()||undefined
+        for(const f of this.frames)if(f.showingHistory)this.post(f,{type:'refreshHistory'})
+        this.broadcast()
+      },
+      start:async name=>{
+        const gen=this.generation,frame=await this.targetFrame(true)
+        check(gen===this.generation&&!frame.gone&&this.history.groups().includes(name),'分组已变化，请刷新列表')
+        const run=this.create();run.session.group=name;this.show(frame,run)
+      },
       open:(id,tab)=>this.openSession(id,tab),manage:async(id,action)=>{
         const gen=this.generation
         if(!this.sidebar)await this.reveal()
@@ -78,8 +94,9 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
     const run=this.get(id);const gen=this.generation
     if(run.session.archived){
       if(await vscode.window.showInformationMessage('恢复并打开此会话？','恢复')!=='恢复')return
-      check(gen===this.generation&&this.active.get(id)===run,'会话已切换');run.session.archived=false;run.save()
+      check(gen===this.generation&&this.active.get(id)===run,'会话已切换');await this.batch([id],'restore')
     }
+    if(!tab&&this.sidebar?.run===run){await this.focusSidebar();return}
     const open=[...this.frames].find(f=>f.panel&&f.run===run)
     if(open?.panel){open.panel.reveal();this.markRead(open);this.post(open,{type:'focus'});return}
     if(tab||setting<string>('preferredLocation','panel')==='panel'){await this.tab(run);return}
@@ -383,6 +400,10 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
     await this.changeScope(false)
     if(error)this.tip(f,error)
   }
+  private ensureIdle(run:Conversation){
+    const id=run.session.id
+    check(!run.running&&!run.asking&&!run.queue.length&&!this.delegation.hasRunning(id)&&!this.jobs.list(id).some(j=>j.state==='running'),'请先完成选中会话中的任务')
+  }
   private async batch(ids:string[],op:SessionOperation,group?:string){
     const gen=this.generation
     check(this.profile&&this.auth.stage==='signedIn'&&ids.length&&ids.every(id=>typeof id==='string'&&id.length<=100),'无效的会话选择')
@@ -391,7 +412,7 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
       await vscode.env.clipboard.writeText(ids[0]);return
     }
     if(op==='group'&&group===undefined){
-      const groups=[...new Set(this.history.search('',false,0,-1).flatMap(s=>s.group?[s.group]:[]))]
+      const groups=this.history.groups()
       const choice=await vscode.window.showQuickPick([{label:'$(add) 新建分组',value:''},...groups.map(value=>({label:value,value}))],{title:`移动 ${ids.length} 个会话`})
       if(!choice)return
       group=choice.value||await vscode.window.showInputBox({title:'新建分组',placeHolder:'分组名称'})
@@ -402,7 +423,7 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
     for(const id of ids){
       const run=this.active.get(id)
       if(!run)continue
-      if(op!=='read'&&op!=='unread')check(!run.running&&!run.asking&&!run.queue.length&&!this.delegation.hasRunning(id)&&!this.jobs.list(id).some(j=>j.state==='running'),'请先完成选中会话中的任务')
+      if(op!=='read'&&op!=='unread')this.ensureIdle(run)
       live.set(id,run.session)
     }
     if(op==='read'||op==='unread')this.history.updateSessions(ids,{unread:op==='unread'},live)
@@ -436,7 +457,9 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
     check(!r.running&&!r.queue.length,'请先等待任务完成或清空队列')
     if(item==='重命名'||item==='设置分组'){
       const name=await vscode.window.showInputBox({title:item,value:item==='重命名'?s.title:s.group,placeHolder:item==='重命名'?'会话标题':'分组名称，留空可移除'});if(name===undefined)return
-      if(item==='重命名')s.title=required(name.trim(),120);else s.group=name.trim().slice(0,60)
+      check(this.active.get(id)===r,'会话已关闭');this.ensureIdle(r)
+      if(item==='设置分组')return this.batch([id],name.trim()?'group':'ungroup',name)
+      s.title=required(name.trim(),120)
     }else if(item==='删除会话'){
       check(![...this.frames].some(frame=>frame.run===r),'先关闭或切换这段会话，再从列表中删除。')
       if(await vscode.window.showWarningMessage('删除这段会话及其文件检查点？已写入的项目文件会保留。',{modal:true},'删除')!=='删除')return
