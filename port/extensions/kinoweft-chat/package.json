@@ -73,6 +73,15 @@
       ]
     },
     "commands": [
+      {"command": "kinoweft.nextSession", "title": "下一个会话", "category": "KinoWeft"},
+      {"command": "kinoweft.previousSession", "title": "上一个会话", "category": "KinoWeft"},
+      {"command": "kinoweft.markSessionUnread", "title": "将当前会话标为未读", "category": "KinoWeft"},
+      {"command": "kinoweft.renameSessionTab", "title": "重命名当前会话", "category": "KinoWeft"},
+      {"command": "kinoweft.addSessionTabToGroup", "title": "将当前会话添加到分组", "category": "KinoWeft"},
+      {"command": "kinoweft.sessionMarkUnread", "title": "标为未读", "category": "KinoWeft"},
+      {"command": "kinoweft.sessionMarkRead", "title": "标为已读", "category": "KinoWeft"},
+      {"command": "kinoweft.sessionCopyId", "title": "复制会话 ID", "category": "KinoWeft"},
+      {"command": "kinoweft.archiveGroup", "title": "归档分组中的会话", "category": "KinoWeft"},
       {"command": "kinoweft.fixTestFailure", "title": "用 KinoWeft 修复测试失败", "icon": "$(sparkle)"},
       {"command": "kinoweft.openSidebar", "title": "在侧栏中打开聊天", "category": "KinoWeft"},
       {"command": "kinoweft.quoteSelection", "title": "引用所选文字", "category": "KinoWeft"},
@@ -344,6 +353,10 @@
         }
       ],
       "commandPalette": [
+        {"command": "kinoweft.sessionMarkUnread", "when": "false"},
+        {"command": "kinoweft.sessionMarkRead", "when": "false"},
+        {"command": "kinoweft.sessionCopyId", "when": "false"},
+        {"command": "kinoweft.archiveGroup", "when": "false"},
         {"command": "kinoweft.fixTestFailure", "when": "false"},
         {"command": "kinoweft.quoteSelection", "when": "false"},
         {"command": "kinoweft.askAboutSelection", "when": "false"},
@@ -419,6 +432,10 @@
         }
       ],
       "view/item/context": [
+        {"command": "kinoweft.sessionMarkUnread", "when": "view == kinoweft.sessions && viewItem =~ /^(grouped|session|archived)$/", "group": "3@2"},
+        {"command": "kinoweft.sessionMarkRead", "when": "view == kinoweft.sessions && viewItem =~ /^(grouped|session|archived)$/", "group": "3@3"},
+        {"command": "kinoweft.sessionCopyId", "when": "view == kinoweft.sessions && viewItem =~ /^(grouped|session|archived)$/", "group": "3@4"},
+        {"command": "kinoweft.archiveGroup", "when": "view == kinoweft.sessions && viewItem == group", "group": "3@5"},
         {
           "command": "kinoweft.sessionInTab",
           "when": "view == kinoweft.sessions && (viewItem == session || viewItem == grouped)",

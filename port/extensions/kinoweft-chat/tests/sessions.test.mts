@@ -48,3 +48,25 @@ test('prompt recall is bound to a valid cursor, omits synthetic turns and never 
  assert.deepEqual(previousQuestion(entries,'e'),{id:'a',text:'第一问'})
  assert.equal(previousQuestion(entries,'a'),undefined);assert.equal(previousQuestion(entries,'gone'),undefined)
 })
+
+test('batch changes preserve order, isolate accounts and roll back if another window changed a session',t=>{
+ const {db,other,items:[a,b]}=fixture(t),ids=[a.id,b.id],live=new Map([[a.id,a],[b.id,b]])
+ const order=db.search().map(s=>s.id)
+ db.updateSessions(ids,{group:'Release'},live);assert.equal(b.group,'Release');assert.deepEqual(db.search().map(s=>s.id),order)
+ db.updateSessions(ids,{unread:true},live);assert.equal(db.search().filter(s=>s.unread).length,2)
+ assert.throws(()=>other.updateSessions(ids,{unread:false},new Map()))
+ assert.throws(()=>db.updateSessions([a.id,'missing'],{unread:false},live));assert.equal(db.search().filter(s=>s.unread).length,2)
+ db.updateSessions(ids,{archived:true},live);assert.equal(db.search('',true).length,2);assert.equal(a.archived,true)
+ db.updateSessions(ids,{archived:false},live);assert.deepEqual(db.search().map(s=>s.id),order)
+ const latest=db.load(b.id);latest.title='elsewhere';db.save(latest)
+ assert.throws(()=>db.updateSessions(ids,{archived:true},live));assert.equal(db.load(a.id).archived,false);assert.equal(a.archived,false)
+ assert.throws(()=>db.updateSessions([a.id,a.id],{group:''},live));assert.equal(a.group,'Release')
+})
+test('step commands stop at boundaries, skip archived sessions and range selection follows visual order',async t=>{
+ const {db}=fixture(t),{selectedSessions,adjacentSession}=await import('../src/sessions.ts')
+ const rows=db.search(),[a,b,c,d,e]=rows; b.archived=true
+ assert.equal(adjacentSession(rows,a.id,1),c.id);assert.equal(adjacentSession(rows,c.id,-1),a.id)
+ assert.equal(adjacentSession(rows,a.id,-1),undefined);assert.equal(adjacentSession(rows,e.id,1),undefined)
+ assert.equal(adjacentSession(rows,'new',1),a.id)
+ assert.deepEqual(selectedSessions(rows,[],a.id,d.id,true),[a.id,b.id,c.id,d.id]);assert.deepEqual(selectedSessions(rows,[a.id,c.id],a.id,c.id,false),[c.id])
+})

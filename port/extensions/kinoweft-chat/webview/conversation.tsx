@@ -1,3 +1,4 @@
+import {selectedSessions,type SessionOperation} from '../src/sessions.ts'
 import {Skyline} from './skyline.tsx'
 import {useState, useRef, useEffect} from 'preact/hooks'
 import {ArchiveRestore, Archive, ChevronRight, CircleDot, Ellipsis, Folder, GitBranch, History, LoaderCircle, MessageSquare, PencilLine, Pin, Search} from 'lucide-preact'
@@ -52,28 +53,88 @@ export function Start({s,send}:Pick<Props,'s'|'send'>){
 }
 export function HistoryMenu({s,send,page,query,onQuery,archived,onArchive,items,hasMore,more}:{query:string;onQuery:(v:string)=>void;archived:boolean;onArchive:(v:boolean)=>void;items:Summary[];hasMore:boolean;more:()=>void}&Props){
  const [editing,edit]=useState('')
+ const [selection,select]=useState<string[]>([]),anchor=useRef('')
+ const [context,show]=useState<{x:number;y:number;ids:string[]}>()
+ const menu=useRef<HTMLDivElement>(null)
+ const selected=items.filter(item=>selection.includes(item.id))
+ const choices=items.filter(item=>context?.ids.includes(item.id))
+ const allRead=choices.every(item=>!item.unread),single=choices.length===1?choices[0]:undefined
+ const blocked=choices.some(item=>item.running||item.pending)
+ const batch=(op:SessionOperation)=>{
+   send('sessions',{op,ids:choices.map(s=>s.id)});show(undefined);select([]);search.current?.focus()
+ }
+ const showMenu=(id:string,x:number,y:number)=>{
+   const ids=selection.includes(id)?selection:[id];select(ids);show({ids,x,y})
+ }
+ useEffect(()=>{show(undefined);select([]);anchor.current=''},[query,archived])
+ useEffect(()=>{
+   if(!context)return
+   const box=menu.current
+   if(!box||choices.length!==context.ids.length){show(undefined);return}
+   box.style.left=Math.max(5,Math.min(innerWidth-box.offsetWidth-5,context.x))+'px'
+   box.style.top=Math.max(5,Math.min(innerHeight-box.offsetHeight-5,context.y))+'px'
+   box.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({preventScroll:true})
+   const dismiss=(e:Event)=>{if(!box.contains(e.target as Node))show(undefined)}
+   document.addEventListener('pointerdown',dismiss,true);window.addEventListener('resize',dismiss)
+   return()=>{document.removeEventListener('pointerdown',dismiss,true);window.removeEventListener('resize',dismiss)}
+ },[context,items])
  const [index,setIndex]=useState(0),search=useRef<HTMLInputElement>(null)
  useEffect(()=>{search.current?.focus()},[])
  const open=(id:string)=>{page();send('load',{id})}
  const move=(next:number)=>{setIndex(next);requestAnimationFrame(()=>document.getElementById('session-'+next)?.scrollIntoView({block:'nearest'}))}
- return <div class="history-pane" role="dialog" aria-label="会话列表">
+ return <div class="history-pane" role="dialog" aria-label="会话列表" onKeyDown={e=>{
+  if(e.isComposing)return
+  if(e.key==='Escape'&&(context||selection.length)){
+    e.preventDefault();e.stopPropagation();if(context)show(undefined);else select([]);search.current?.focus();return
+  }
+  if(context&&['ArrowDown','ArrowUp','Home','End'].includes(e.key)){
+   e.preventDefault();const buttons=[...menu.current!.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')]
+   const start=buttons.indexOf(document.activeElement as HTMLButtonElement)
+   buttons[e.key==='Home'?0:e.key==='End'?buttons.length-1:(start+buttons.length+(e.key==='ArrowUp'?-1:1))%buttons.length]?.focus();return
+  }
+  if(!context&&e.target!==search.current&&!editing&&(e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='a'){
+   e.preventDefault();select(items.map(i=>i.id));anchor.current=items[0]?.id??''
+  }
+ }}>
  <div class="session-search"><Search/><input type="search" ref={search} aria-label="搜索会话" placeholder={archived?'搜索已归档会话':'搜索会话…'} value={query} onInput={e=>{onQuery(e.currentTarget.value);setIndex(0)}} onKeyDown={e=>{
   if(e.isComposing||!items.length)return
   if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();move((index+items.length+(e.key==='ArrowUp'?-1:1))%items.length)}
   else if(e.key==='Enter'&&items[index]){e.preventDefault();open(items[index].id)}
  }}/><button class="icon" aria-label={archived?'返回最近会话':'查看归档'} title={archived?'返回最近会话':'查看归档'} onClick={()=>{onArchive(!archived);setIndex(0);search.current?.focus()}}>{archived?<History/>:<Archive/>}</button></div>
- <div class="history-scroll">{items.map((item,i)=><div id={'session-'+i} key={item.id} class={'history-row'+(i===index?' selected':'')} onMouseMove={()=>setIndex(i)} onContextMenu={e=>{e.preventDefault();send('manage',{id:item.id})}}>
-   {editing===item.id?<TitleInput item={item} send={send} close={()=>{edit('');search.current?.focus()}}/>:<><button class="recent-item" onClick={()=>open(item.id)} aria-current={item.id===s.session.id?'true':undefined} title={`${item.title} · ${item.model.replace(/^cloud:/,'')} · ${stamp(item.updated)}`}>
+ {selected.length>1&&<div class="multi-bar"><small>已选 {selected.length} 个会话</small><span class="spacer"/><button onClick={()=>select([])}>取消选择</button><button aria-label="批量操作" onClick={e=>showMenu(selected[0].id,e.clientX,e.clientY)}><Ellipsis/></button></div>}
+ <div class="history-scroll">{items.map((item,i)=><div id={'session-'+i} key={item.id} class={'history-row'+(i===index?' selected':'')+(selection.includes(item.id)?' marked':'')} onMouseMove={()=>setIndex(i)} onContextMenu={e=>{if(!editing){e.preventDefault();showMenu(item.id,e.clientX,e.clientY)}}}>
+   {editing===item.id?<TitleInput item={item} send={send} close={()=>{edit('');search.current?.focus()}}/>:<><button class="recent-item" aria-pressed={selection.includes(item.id)} onClick={e=>{
+     if(e.ctrlKey||e.metaKey||e.shiftKey){
+      select(selectedSessions(items,selection,item.id,anchor.current,e.shiftKey));if(!e.shiftKey||!anchor.current)anchor.current=item.id;return
+     }
+     open(item.id)
+    }} aria-current={item.id===s.session.id?'true':undefined} title={`${item.title} · ${item.model.replace(/^cloud:/,'')} · ${stamp(item.updated)}`}>
+     {item.unread&&<i class="unread-dot" role="img" aria-label="未读"/>}
      {(item.pending||item.running||item.pinned||item.parent)&&<SessionIcon item={item}/>}
      <span>{item.group&&<small>{item.group} / </small>}{item.title||'新会话'}</span><small>{item.pending?'等待确认':item.running?'进行中':relative(item.updated)}</small>
    </button>
    <div class="session-actions">
      <button class="icon" aria-label="重命名会话" title="重命名" disabled={item.running} onClick={()=>edit(item.id)}><PencilLine/></button>
      <button class="icon" aria-label={archived?'恢复会话':'归档会话'} title={archived?'恢复会话':'归档会话'} disabled={item.running} onClick={()=>send('archiveSession',{id:item.id,archived:!archived})}>{archived?<ArchiveRestore/>:<Archive/>}</button>
-     <button class="icon" aria-label="会话操作" title="会话操作" onClick={()=>send('manage',{id:item.id})}><Ellipsis/></button>
+     <button class="icon" aria-label="会话操作" title="会话操作" onClick={e=>{const rect=e.currentTarget.getBoundingClientRect();showMenu(item.id,rect.left,rect.bottom)}}><Ellipsis/></button>
    </div></>}
  </div>)}
- {!items.length&&<p>{query?'没有找到匹配的会话':archived?'暂无归档会话':'暂无会话'}</p>}{hasMore&&<button class="line" onClick={more}>加载更多会话</button>}</div></div>
+ {!items.length&&<p>{query?'没有找到匹配的会话':archived?'暂无归档会话':'暂无会话'}</p>}{hasMore&&<button class="line" onClick={more}>加载更多会话</button>}</div>
+ {context&&choices.length>0&&<div ref={menu} class="session-context" role="menu" aria-label="所选会话操作">
+  {single&&<button role="menuitem" onClick={()=>open(single.id)}>{single.open?'切换到会话':'继续会话'}</button>}
+  {single&&!archived&&<button role="menuitem" disabled={blocked} onClick={()=>{show(undefined);edit(single.id)}}>重命名</button>}
+  {single&&<button role="menuitem" onClick={()=>batch('copyId')}>复制会话 ID</button>}
+  {!archived&&<>
+   <div class="menu-rule"/>
+   <button role="menuitem" disabled={blocked} onClick={()=>batch('group')}>新建或添加到分组…</button>
+   {choices.some(s=>s.group)&&<button role="menuitem" disabled={blocked} onClick={()=>batch('ungroup')}>从分组移除</button>}
+   <button role="menuitem" onClick={()=>batch(allRead?'unread':'read')}>{allRead?'标为未读':'标为已读'}</button>
+   {single&&<button role="menuitem" onClick={()=>{show(undefined);send('manage',{id:single.id})}}>更多操作…</button>}
+  </>}
+  <div class="menu-rule"/>
+  <button role="menuitem" disabled={blocked&&!archived} onClick={()=>batch(archived?'restore':'archive')}>{archived?'恢复':'归档'}{single?'会话':` ${choices.length} 个会话`}</button>
+ </div>}
+ </div>
 }
 export function ToolRow({row,focus}:{row:Row;focus:boolean}){
  const to=target(row),file=!!row.tool&&/file|notebook/.test(row.tool),label=file?short(to):to

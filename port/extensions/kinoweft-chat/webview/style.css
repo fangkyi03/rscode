@@ -188,3 +188,10 @@ footer .bottom{padding:0 16px 16px}
 .side-actions{display:flex;padding:4px;justify-content:flex-end}
 .side-actions button{color:var(--onmain);background:var(--main);border-radius:5px;width:26px;height:26px}
 .side-actions button:hover:not(:disabled){filter:brightness(1.1)}
+.history-row.marked{background:var(--vscode-list-activeSelectionBackground,color-mix(in srgb,var(--accent) 18%,var(--bg)));color:var(--vscode-list-activeSelectionForeground,var(--fg))}
+.history-row .unread-dot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--vscode-textLink-foreground,var(--accent))}
+.session-context{position:fixed;z-index:12;display:flex;flex-direction:column;padding:4px;min-width:min(168px,90vw);max-width:94vw;max-height:calc(100vh - 10px);overflow:auto;background:var(--vscode-menu-background,var(--popup));border:1px solid var(--vscode-menu-border,var(--border));border-radius:8px;box-shadow:0 4px 16px #0004}
+.session-context button{justify-content:flex-start;padding:4px 10px;font-size:12px;min-height:26px;flex:none}
+.session-context button:focus-visible{background:var(--vscode-menu-selectionBackground,var(--hover));color:var(--vscode-menu-selectionForeground,var(--fg))}
+.multi-bar{display:flex;align-items:center;padding:3px 10px;border-bottom:1px solid var(--border);font-size:12px;gap:4px}
+.multi-bar button{padding:4px 6px}

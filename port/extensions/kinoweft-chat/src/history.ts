@@ -98,6 +98,33 @@ export class History {
     if(value)this.db.prepare('INSERT OR IGNORE INTO unread SELECT scope,id FROM sessions WHERE scope=? AND id=?').run(this.scope,id)
     else this.db.prepare('DELETE FROM unread WHERE scope=? AND session=?').run(this.scope,id)
   }
+  // Metadata-only changes must not rewrite messages or change the recent-session order.
+  updateSessions(ids:string[],patch:{archived:boolean}|{unread:boolean}|{group:string},live:Map<string,Session>){
+    check(ids.length>0&&new Set(ids).size===ids.length,'会话选择无效')
+    const group='group' in patch?patch.group.trim():''
+    check(group.length<=60,'分组名称过长')
+    const get=this.db.prepare('SELECT revision,meta FROM sessions WHERE scope=? AND id=?')
+    const write=this.db.prepare('UPDATE sessions SET archived=?,meta=?,revision=revision+1 WHERE scope=? AND id=? AND revision=?')
+    const changes:{session:Session;revision:number;group?:string;archived:boolean}[]=[]
+    this.db.exec('BEGIN IMMEDIATE')
+    try{
+      for(const id of ids){
+        const row=get.get(this.scope,id);check(row,'会话已移除，请刷新列表')
+        if('unread' in patch){this.setUnread(id,patch.unread);continue}
+        const session=live.get(id),revision=Number(row.revision),meta=JSON.parse(String(row.meta))
+        check(!session||session.revision===revision,'另一个窗口已更改本会话，请刷新列表')
+        if('archived' in patch){
+          check(meta.archived!==patch.archived,'归档状态已变化，请刷新列表')
+          check(!patch.archived||!meta.plan,'请先处理待审阅的计划')
+          meta.archived=patch.archived
+        }else meta.group=group||undefined
+        check(write.run(+meta.archived,JSON.stringify(meta),this.scope,id,revision).changes===1,'会话已变化，请重试')
+        if(session)changes.push({session,revision:revision+1,group:meta.group,archived:meta.archived})
+      }
+      this.db.exec('COMMIT')
+    }catch(e){this.db.exec('ROLLBACK');throw e}
+    for(const {session,...patch} of changes)Object.assign(session,patch)
+  }
   group(sessions:Session[],name:string){
     const group=name.trim()||undefined
     check(!group||group.length<=60,'分组名称过长')

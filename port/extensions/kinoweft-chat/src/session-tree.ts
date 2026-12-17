@@ -1,11 +1,11 @@
 import * as vscode from 'vscode'
-import {filterSessions,states,type Status} from './sessions.ts'
+import {filterSessions,states,type SessionOperation,type Status} from './sessions.ts'
 import {check,err, type Summary} from './types.ts'
 
 type Item={kind:'session';value:Summary}|{kind:'group';name:string;items:Summary[]}|{kind:'archive'}
 type Actions={
  scope:()=>string; current:()=>string; list:(archived:boolean)=>Summary[]; open:(id:string,tab:boolean)=>Promise<void>;
- manage:(id:string,action:string)=>Promise<void>;group:(ids:string[],name:string)=>void
+ manage:(id:string,action:string)=>Promise<void>;batch:(ids:string[],op:SessionOperation,name?:string)=>Promise<void>
 }
 const label=(s:Summary)=>s.pending?'等待确认':s.running?'运行中':s.unread?'未读':''
 export class SessionTree implements vscode.TreeDataProvider<Item>,vscode.Disposable{
@@ -18,7 +18,7 @@ export class SessionTree implements vscode.TreeDataProvider<Item>,vscode.Disposa
  constructor(actions:Actions){
    this.actions=actions
    this.view=vscode.window.createTreeView('kinoweft.sessions',{treeDataProvider:this,canSelectMany:true,showCollapseAll:true})
-   for(const name of ['openSession','sessionInTab','sessionFilter','activeSessions','sessionRename','sessionPin','sessionGroup','sessionArchive','sessionDelete','sessionRestore','renameGroup','removeGroup','sessionFork','sessionUngroup']){
+   for(const name of ['sessionMarkRead','sessionMarkUnread','sessionCopyId','archiveGroup','openSession','sessionInTab','sessionFilter','activeSessions','sessionRename','sessionPin','sessionGroup','sessionArchive','sessionDelete','sessionRestore','renameGroup','removeGroup','sessionFork','sessionUngroup']){
      this.commands.push(vscode.commands.registerCommand('kinoweft.'+name,(item?:Item,selection?:Item[])=>this.act(name,item,selection).catch(e=>vscode.window.showErrorMessage(err(e)))))
    }
  }
@@ -64,23 +64,21 @@ export class SessionTree implements vscode.TreeDataProvider<Item>,vscode.Disposa
    if(!node||node.kind==='archive')return
    checkCurrent()
    if(node.kind==='group'){
+     if(name==='archiveGroup')return this.actions.batch(node.items.map(s=>s.id),'archive')
+     if(name!=='renameGroup'&&name!=='removeGroup')return
      const value=name==='removeGroup'?'':await vscode.window.showInputBox({title:'重命名分组',value:node.name})
      if(value===undefined)return
-     checkCurrent();this.actions.group(this.actions.list(false).filter(s=>s.group===node.name).map(s=>s.id),value);this.refresh();return
+     checkCurrent();return this.actions.batch(this.actions.list(false).filter(s=>s.group===node.name).map(s=>s.id),value.trim()?'group':'ungroup',value)
    }
    const {id}=node.value
    if(name==='openSession'||name==='sessionInTab')return this.actions.open(id,name==='sessionInTab')
-   if(name==='sessionGroup'||name==='sessionUngroup'){
-     const ids=[...new Set([id,...(selection??[]).flatMap(n=>n.kind==='session'&&!n.value.archived?[n.value.id]:[])])]
-     let group=''
-     if(name==='sessionGroup'){
-       const names=[...new Set(this.actions.list(false).flatMap(s=>s.group?[s.group]:[]))]
-       const pick=await vscode.window.showQuickPick([{label:'$(add) 新建分组',name:''},...names.map(name=>({label:name,name}))],{title:`移动 ${ids.length} 个会话`});if(!pick)return
-       group=pick.name||(await vscode.window.showInputBox({title:'新建分组',placeHolder:'分组名称'}))?.trim()||'';if(!group)return
-     }
-     checkCurrent();this.actions.group(ids,group);this.refresh();return
+   if(name==='sessionCopyId')return this.actions.batch([id],'copyId')
+   const op=({sessionGroup:'group',sessionUngroup:'ungroup',sessionArchive:'archive',sessionRestore:'restore',sessionMarkRead:'read',sessionMarkUnread:'unread'} as Record<string,SessionOperation>)[name]
+   if(op){
+     const ids=[...new Set([id,...(selection??[]).flatMap(n=>n.kind==='session'&&n.value.archived===node.value.archived?[n.value.id]:[])])]
+     return this.actions.batch(ids,op)
    }
-   const action=({sessionRename:'重命名',sessionPin:node.value.pinned?'取消置顶':'置顶',sessionDelete:'删除会话',sessionArchive:'归档会话',sessionRestore:'恢复会话',sessionFork:'创建分支'} as Record<string,string>)[name]
+   const action=({sessionRename:'重命名',sessionPin:node.value.pinned?'取消置顶':'置顶',sessionDelete:'删除会话',sessionFork:'创建分支'} as Record<string,string>)[name]
    if(action)await this.actions.manage(id,action)
  }
 }

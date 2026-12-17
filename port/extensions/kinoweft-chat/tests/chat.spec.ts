@@ -446,3 +446,22 @@ test('the location menu offers the other host for the current session',async({pa
  await setup(page);await page.getByLabel('更多操作').click();await page.getByText('在编辑器中打开').click();expect(await actions(page,'tab')).toEqual([{type:'tab',session:'s'}])
  await state(page,{isTab:true});await page.getByLabel('更多操作').click();await page.getByText('在侧栏中打开').click();expect(await actions(page,'sidebar')).toEqual([{type:'sidebar',session:'s'}])
 })
+
+test('multi-select history via Cmd and Shift, open context menu and archive only selected rows',async({page})=>{
+ await page.setViewportSize({width:280,height:480});await setup(page)
+ const recent=['one','two','three'].map(id=>({...base.session,id,title:id,unread:id==='two'}))
+ await state(page,{recent});const draft=page.getByLabel('聊天输入框');await draft.fill('keep it');await page.getByLabel('历史会话').click()
+ const rows=page.locator('.history-row .recent-item');await rows.nth(0).click({modifiers:['Meta']});await rows.nth(2).click({modifiers:['Shift']})
+ await expect(page.getByText('已选 3 个会话')).toBeVisible();await rows.nth(1).click({modifiers:['Meta']});await rows.nth(2).click({button:'right'})
+ const menu=page.getByRole('menu',{name:'所选会话操作'});await expect(menu).toBeVisible();const box=(await menu.boundingBox())!
+ expect(box.x+box.width).toBeLessThanOrEqual(280);expect(box.y+box.height).toBeLessThanOrEqual(480)
+ await menu.getByText('归档 2 个会话').click();expect(await actions(page,'sessions')).toEqual([{type:'sessions',session:'s',ids:['one','three'],op:'archive'}])
+ await expect(draft).toHaveValue('keep it');expect(await actions(page,'load')).toHaveLength(0)
+})
+test('history menu targets the clicked session and keeps Escape local',async({page})=>{
+ await setup(page);await state(page,{recent:[{...base.session,id:'old',title:'older',unread:true,open:true}]});await page.getByLabel('历史会话').click()
+ const row=page.locator('.history-row');await expect(row.getByLabel('未读')).toBeVisible();await row.click({button:'right'})
+ await expect(page.getByRole('menuitem',{name:'切换到会话'})).toBeFocused();await page.keyboard.press('Escape');await expect(page.locator('.session-context')).toHaveCount(0);await expect(row).toBeVisible()
+ await row.click({button:'right'});await page.getByRole('menuitem',{name:'标为已读'}).click();expect((await actions(page,'sessions')).at(-1)).toMatchObject({ids:['old'],op:'read'})
+ await row.click({button:'right'});await page.getByRole('menuitem',{name:'复制会话 ID'}).click();expect((await actions(page,'sessions')).at(-1)).toMatchObject({ids:['old'],op:'copyId'})
+})

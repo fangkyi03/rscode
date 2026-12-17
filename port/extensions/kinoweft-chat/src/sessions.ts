@@ -11,3 +11,17 @@ export function filterSessions(sessions:Summary[],current:string,filters:Status[
     return !s.running&&!s.pending
   }))
 }
+
+export type SessionOperation='archive'|'restore'|'read'|'unread'|'group'|'ungroup'|'copyId'
+export function adjacentSession(rows:Summary[],id:string,step:1|-1){
+ const visible=rows.filter(s=>s.id===id||!s.archived)
+ return visible[visible.findIndex(s=>s.id===id)+step]?.id
+}
+export function selectedSessions(rows:Summary[],selection:string[],id:string,anchor:string,range:boolean){
+ const index=rows.findIndex(s=>s.id===id),from=rows.findIndex(s=>s.id===anchor)
+ if(index<0)return []
+ if(range&&from>=0)return rows.slice(Math.min(from,index),Math.max(from,index)+1).map(s=>s.id)
+ const next=new Set(selection)
+ if(next.has(id))next.delete(id);else next.add(id)
+ return rows.filter(s=>next.has(s.id)).map(s=>s.id)
+}

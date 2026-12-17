@@ -1,3 +1,4 @@
+import {adjacentSession,type SessionOperation} from './sessions.ts'
 import {SessionTree} from './session-tree.ts'
 import * as vscode from 'vscode'
 import {randomBytes,randomUUID} from 'node:crypto'
@@ -45,10 +46,8 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
         const gen=this.generation
         if(!this.sidebar)await this.reveal()
         check(this.sidebar&&gen===this.generation,'会话不可用');await this.manage(this.sidebar,id,action);this.tree?.refresh()
-      },group:(ids,name)=>{
-        const sessions=ids.map(id=>{const run=this.get(id);check(!run.running&&!run.queue.length,'请等待任务完成后再分组');return run.session})
-        this.history.group(sessions,name);this.broadcast()
-      }
+      },batch:(ids,op,name)=>this.batch(ids,op,name)
+
     })
     this.init=this.restore()
   }
@@ -173,7 +172,7 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
   private tip(f:Frame,text:string){this.post(f,{type:'notify',text})}
   private show(f:Frame,r:Conversation){f.find?.abort();f.run=r;f.at=undefined;f.showingHistory=false;this.markRead(f);this.persist(f);this.push(f);this.post(f,{type:'focus'})}
   private persist(f:Frame){if(!f.panel){this.remembered=f.run.session.id;void this.ctx.workspaceState.update(this.last(),this.remembered)}}
-  private summaries(q='',archived=false,offset=0,limit=51):Summary[]{return this.history.search(q,archived,offset,limit).map(m=>({...m,running:this.active.get(m.id)?.running,pending:!!(this.active.get(m.id)?.pending||this.active.get(m.id)?.session.plan||m.pending)}))}
+  private summaries(q='',archived=false,offset=0,limit=51):Summary[]{return this.history.search(q,archived,offset,limit).map(m=>({...m,open:[...this.frames].some(f=>f.run.session.id===m.id),running:this.active.get(m.id)?.running,pending:!!(this.active.get(m.id)?.pending||this.active.get(m.id)?.session.plan||m.pending)}))}
   private automatic(r:Conversation){const item=this.bridge.automatic();return item&&item.id!==r.exclude&&!r.attachments.some(a=>a.path===item.path)?item:undefined}
   private push(f:Frame){
     if(!f.ready||f.gone||this.disposed)return
@@ -311,7 +310,15 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
       if(active||current?.focused)return this.focusEditor()
       return this.reveal('')
     }
-    const f=current??await this.targetFrame()
+    const f=active??(this.sidebar?.focused?this.sidebar:undefined)??await this.targetFrame()
+    if(action==='nextSession'||action==='previousSession'){
+      const id=adjacentSession(this.history.search('',false,0,-1),f.run.session.id,action==='nextSession'?1:-1)
+      if(id)await this.switchTo(f,id)
+      return
+    }
+    if(action==='markSessionUnread')return this.batch([f.run.session.id],'unread')
+    if(action==='renameSessionTab')return this.manage(f,f.run.session.id,'重命名')
+    if(action==='addSessionTabToGroup')return this.batch([f.run.session.id],'group')
     if(action==='new')return this.show(f,this.create())
     if(action==='plan'){const plan=f.run.session.plan;if(plan)this.review(f.run,plan);else this.tip(f,'当前没有待审阅的计划');return}
     if(action==='changes')return this.post(f,{type:'screen',name:'changes'})
@@ -376,11 +383,55 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
     await this.changeScope(false)
     if(error)this.tip(f,error)
   }
+  private async batch(ids:string[],op:SessionOperation,group?:string){
+    const gen=this.generation
+    check(this.profile&&this.auth.stage==='signedIn'&&ids.length&&ids.every(id=>typeof id==='string'&&id.length<=100),'无效的会话选择')
+    if(op==='copyId'){
+      check(ids.length===1&&this.get(ids[0]).session.revision,'请先保存会话')
+      await vscode.env.clipboard.writeText(ids[0]);return
+    }
+    if(op==='group'&&group===undefined){
+      const groups=[...new Set(this.history.search('',false,0,-1).flatMap(s=>s.group?[s.group]:[]))]
+      const choice=await vscode.window.showQuickPick([{label:'$(add) 新建分组',value:''},...groups.map(value=>({label:value,value}))],{title:`移动 ${ids.length} 个会话`})
+      if(!choice)return
+      group=choice.value||await vscode.window.showInputBox({title:'新建分组',placeHolder:'分组名称'})
+      if(!group?.trim())return
+    }
+    check(gen===this.generation&&!this.disposed,'账号或工作区已切换')
+    const live=new Map<string,Session>()
+    for(const id of ids){
+      const run=this.active.get(id)
+      if(!run)continue
+      if(op!=='read'&&op!=='unread')check(!run.running&&!run.asking&&!run.queue.length&&!this.delegation.hasRunning(id)&&!this.jobs.list(id).some(j=>j.state==='running'),'请先完成选中会话中的任务')
+      live.set(id,run.session)
+    }
+    if(op==='read'||op==='unread')this.history.updateSessions(ids,{unread:op==='unread'},live)
+    else if(op==='archive'||op==='restore')this.history.updateSessions(ids,{archived:op==='archive'},live)
+    else if(op==='group'||op==='ungroup')this.history.updateSessions(ids,{group:op==='group'?required(group,60):''},live)
+    else throw new Error('未知会话操作')
+    for(const f of this.frames){
+      if(op==='archive'&&live.has(f.run.session.id))this.show(f,this.create())
+      else if(f.showingHistory)this.post(f,{type:'refreshHistory'})
+    }
+    this.broadcast()
+  }
+  private async switchTo(f:Frame,id:string){
+    const next=this.get(id)
+    if(next.session.archived){
+      if(await vscode.window.showInformationMessage('恢复并打开此会话？','恢复')!=='恢复')return
+      check(this.active.get(id)===next&&!f.gone,'会话已切换');await this.batch([id],'restore')
+    }
+    const open=[...this.frames].find(frame=>frame!==f&&frame.run===next&&!frame.gone)
+    if(open?.panel){open.panel.reveal();this.markRead(open);this.post(open,{type:'focus'});return}
+    if(open?.view){await this.focusSidebar();this.markRead(open);this.post(open,{type:'focus'});return}
+    this.show(f,next)
+  }
   private async manage(f:Frame,id:string,action?:string){
     const r=this.get(id),s=r.session;check(s.revision,'发送首条消息后即可管理会话')
     const actions=['重命名',s.pinned?'取消置顶':'置顶','设置分组','创建分支',s.archived?'恢复会话':'归档会话','删除会话']
     const item=action??await vscode.window.showQuickPick(actions,{title:s.title,placeHolder:'会话操作'});if(!item)return
     check(this.active.get(s.id)===r,'会话已关闭')
+    if(item==='恢复会话'||item==='归档会话')return this.batch([id],item==='恢复会话'?'restore':'archive')
     if(item==='创建分支'){this.fork(f,s);return}
     check(!r.running&&!r.queue.length,'请先等待任务完成或清空队列')
     if(item==='重命名'||item==='设置分组'){
@@ -391,7 +442,7 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
       if(await vscode.window.showWarningMessage('删除这段会话及其文件检查点？已写入的项目文件会保留。',{modal:true},'删除')!=='删除')return
       check(!r.running&&this.active.get(s.id)===r,'会话状态已变化');this.history.remove(s);this.delegation.remove(s.id);r.dispose();this.active.delete(s.id)
     }else if(item==='置顶'||item==='取消置顶')s.pinned=!s.pinned
-    else s.archived=!s.archived
+    else throw new Error('无效的会话操作')
     if(item!=='删除会话')r.save()
     if(item==='删除会话'||s.archived)for(const frame of this.frames)if(frame.run===r)this.show(frame,this.create())
     this.post(f,{type:'refreshHistory'})
@@ -462,7 +513,11 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
         break
       }
       case 'history':{const offset=typeof m.offset==='number'&&Number.isSafeInteger(m.offset)&&m.offset>0?Math.min(m.offset,1000000):0;const rows=this.summaries(String(m.query||''),m.archived===true,offset);this.post(f,{type:'history',session:s.id,items:rows.slice(0,50),offset,more:rows.length>50,request:m.request});break}
-      case 'load':{const next=this.get(id);if(next.session.archived){if(await vscode.window.showInformationMessage('恢复并打开此会话？','恢复')!=='恢复')return;check(this.active.get(id)===next&&!f.gone,'会话已切换');next.session.archived=false;next.save()}this.show(f,next);break}
+      case 'load':await this.switchTo(f,id);break
+      case 'sessions':{
+        check(Array.isArray(m.ids)&&m.ids.length<=10000&&typeof m.op==='string','请选择会话')
+        await this.batch(m.ids,m.op as SessionOperation);break
+      }
       case 'manage':await this.manage(f,id);break
       case 'renameSession':{
         const run=this.get(id),session=run.session
@@ -665,7 +720,7 @@ export function activate(ctx:vscode.ExtensionContext){
     try{await host.fix(host.bridge.failure(value))}catch(e){void vscode.window.showErrorMessage(err(e))}
   }))
   for(const name of ['quoteSelection','askAboutSelection'])ctx.subscriptions.push(vscode.commands.registerCommand('kinoweft.'+name,context=>host.selection(name,context)))
-  for(const name of ['toggleFocus','previousPrompt','nextPrompt','lastMessage','focusView','changes','plan','new'])ctx.subscriptions.push(vscode.commands.registerCommand('kinoweft.'+name,()=>host.shortcut(name).catch(e=>vscode.window.showErrorMessage(err(e)))))
+  for(const name of ['nextSession','previousSession','markSessionUnread','renameSessionTab','addSessionTabToGroup','toggleFocus','previousPrompt','nextPrompt','lastMessage','focusView','changes','plan','new'])ctx.subscriptions.push(vscode.commands.registerCommand('kinoweft.'+name,()=>host.shortcut(name).catch(e=>vscode.window.showErrorMessage(err(e)))))
   ctx.subscriptions.push(vscode.commands.registerCommand('kinoweft.reopenClosedSession',()=>host.reopenClosedSession().catch(e=>vscode.window.showErrorMessage(err(e)))))
   ctx.subscriptions.push(vscode.commands.registerCommand('kinoweft.addPlanComment',()=>host.addPlanComment().catch(e=>vscode.window.showErrorMessage(err(e)))))
   for(const name of ['acceptChange','rejectChange'])ctx.subscriptions.push(vscode.commands.registerCommand('kinoweft.'+name,(uri?:vscode.Uri,line?:number,revision?:number)=>host.bridge.reviews.atCursor(name==='acceptChange',uri,line,revision).catch(e=>vscode.window.showErrorMessage(err(e)))))
