@@ -7,3 +7,15 @@
 /node_modules
 /port/results/raw
 /result
+
+# Build and release artifacts
+**/target/
+**/dist/
+**/out/
+**/build/
+**/coverage/
+**/*.vsix
+**/*.dmg
+**/*.zip
+**/*.tar.gz
+**/*.app/
