@@ -483,3 +483,18 @@ test('question cards keep choices local until confirmed and handle custom answer
  const skip=(await actions(page,'decide')).at(-1);expect(skip).toMatchObject({id:'three',approved:false});expect(skip?.note).toBeUndefined()
  expect(await actions(page,'stop')).toHaveLength(0);expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(300)
 })
+
+test('long model IDs wrap beside the credit, context and selection indicators',async({page})=>{
+ await page.setViewportSize({width:290,height:700});await setup(page)
+ const name='GPT-6.3 Astro '+'LongName'.repeat(12)
+ await state(page,{models:[{...models[0],free:true,name},models[1]]})
+ await page.locator('.model-picker').click()
+ const option=page.getByRole('option').filter({hasText:name})
+ await expect(option).toBeVisible()
+ expect(await option.evaluate(el=>{
+  const label=el.querySelector('span')!
+  return label.scrollWidth<=label.clientWidth+1&&label.scrollHeight<=label.clientHeight+1&&el.scrollWidth<=el.clientWidth+1&&el.querySelector('svg')!.getBoundingClientRect().right<=el.getBoundingClientRect().right
+ })).toBe(true)
+ await page.getByRole('option').filter({hasText:models[1].name}).click()
+ expect((await actions(page,'model')).at(-1)).toMatchObject({model:'cloud:catalog-1'})
+})

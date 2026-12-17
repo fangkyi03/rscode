@@ -50,6 +50,19 @@ export function brand(dir) {
     edits.push({ start: node.getStart(ast), end: node.end, text })
   }
   function visit(node) {
+    // Session policy is enforced by the host. Do not offer edits to unrelated settings files.
+    if (ts.isVariableDeclaration(node) && node.initializer?.getText(ast) === 'n!==null&&!n.managedOnly&&!x')
+      return replace(node.initializer, 'n!==null&&!n.readOnly&&!n.managedOnly&&!x')
+    if (
+      ts.isArrayLiteralExpression(node) &&
+      node.elements[0]?.text?.startsWith('Rules and workspace directories come from the running session')
+    )
+      return replace(
+        node,
+        `["当前会话的权限由工作区信任状态和输入框下方的模式决定。",
+        n?.revokeSession && d("button",{type:"button",className:mn.addRuleButton,children:"撤销自动读取",
+          onClick:()=>{window.dispatchEvent(new CustomEvent('kinoweft-revoke-read',{detail:n.revokeSession}));t()}})]`,
+      )
     // The pinned UI normally emits only plain text. Report actual picker commits
     // separately so typing or pasting an @path cannot grant a workspace read.
     if (
@@ -105,6 +118,7 @@ export function brand(dir) {
   visit(ast)
   assert.equal(edits.filter((e) => e.text === `[${layers}]`).length, 2)
   assert.equal(edits.filter((e) => e.text.includes('kinoweft-file-choice')).length, 1)
+  assert.equal(edits.filter((e) => e.text.includes('kinoweft-revoke-read')).length, 1)
   let out = '',
     last = 0
   for (const e of edits) {

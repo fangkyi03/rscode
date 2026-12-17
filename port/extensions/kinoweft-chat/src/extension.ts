@@ -1,4 +1,5 @@
-import {adjacentSession,type SessionOperation} from './sessions.ts'
+import {adjacentSession,sessionIndex,type SessionOperation} from './sessions.ts'
+import {permissionRules} from './permissions.ts'
 import {SessionTree} from './session-tree.ts'
 import * as vscode from 'vscode'
 import {randomBytes,randomUUID} from 'node:crypto'
@@ -214,6 +215,8 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
     if(!f.ready||f.gone||this.disposed)return
     const r=f.run,s=r.session,auto=this.automatic(r),latest=s.entries.findLast(e=>e.usage)?.usage
     const state:PublicState={auth:this.auth,localLogin:this.transport.gateway.localLogin,project:this.project.info,memory:this.trusted?this.memory:'',usingMemory:r.usingMemory,rules:r.rules.map(a=>a.label),todos:r.todos,hookEnabled:r.hookEnabled,cliReady:this.cliReady,scope:this.history.scope,workspace:path.basename(this.root),trusted:this.trusted,models:this.models,catalogVersion:this.catalogVersion,loading:this.loading,authBusy:!!this.login,profile:this.profile,session:summary(s),effort:s.effort,...messagePage(s.entries,f.at),scrollToBottomOnSend:setting('scrollToBottomOnSend',true),contextUsageThreshold:setting('contextUsageThreshold',50),showMessageTimestamps:setting('showMessageTimestamps',true),pinPrompt:setting('pinPrompt',true),useCtrlEnterToSend:setting('useCtrlEnterToSend',false),escapeStopsGeneration:setting('escapeStopsGeneration',true),enableNewConversationShortcut:setting('enableNewConversationShortcut',false),enableReopenClosedSessionShortcut:setting('enableReopenClosedSessionShortcut',true),total:s.entries.length,activity:r.activity,phase:r.phase,stream:r.stream,streamModel:r.streamModel,changes:r.changes,pending:r.pending?{...r.pending,proposal:undefined}:undefined,plan:r.session.plan,queuePaused:r.queuePaused,queue:r.queue.map(q=>({id:q.id,text:q.prompt.text,mode:q.prompt.mode,model:q.prompt.model,effort:q.prompt.effort,labels:q.prompt.attachments.map(a=>a.label)})),automatic:auto?chip(auto):undefined,attachments:r.attachments.map(chip),usage:sessionUsage(s.entries),estimated:latest?latest.input_tokens+latest.output_tokens:estimate(r.stream),error:r.error,notice:r.notice,recent:!s.entries.length&&this.profile?this.history.search('',false,0,6).map(m=>({...m,running:this.active.get(m.id)?.running,pending:!!(this.active.get(m.id)?.pending||this.active.get(m.id)?.session.plan||m.pending)})):[],jobs:[...this.delegation.list(s.id),...this.jobs.list(s.id)],toolNames:this.configured,skillNames:this.project.info.skills.map(v=>v.name),sideThread:r.sideThread,isTab:!!f.panel,focusMode:this.focusMode,attachOpenFile:setting('attachOpenFile',true),attachSelection:setting('attachSelection',true),readApproved:r.readApproved,cloudError:this.cloudError}
+    state.permissionRules=permissionRules({trusted:this.trusted,cliReady:this.cliReady,tools:!!r.model?.tools,mode:s.mode,readApproved:r.readApproved,external:!!this.configured.length})
+    if(this.trusted)state.workspaceRoot=this.root
     if(f.panel)f.panel.title=s.title||'KinoWeft Chat'
     this.post(f,{type:'state',state})
   }
@@ -264,7 +267,17 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
     const f:Frame={web,restoreId:id,run:run??this.initial(id??(panel?undefined:this.remembered)),panel,ready:false,pending:[],showingHistory:false};this.frames.add(f)
     if(!panel){this.sidebar=f;for(const resume of this.waiting.splice(0))resume(f)}
     web.options={enableScripts:true,enableCommandUris:false,localResourceRoots:[resource(this.ctx,'dist')]}
-    const listener=web.onDidReceiveMessage((m:unknown)=>{if(!isData(m)||typeof m.type!=='string')return;void this.handle(f,m as Action).catch(e=>this.tip(f,err(e)))})
+    const listener=web.onDidReceiveMessage((m:unknown)=>{
+      if(!isData(m)||typeof m.type!=='string')return
+      const request=KINOWEFT_LOCAL_PREVIEW&&typeof m.panelRequest==='string'?m.panelRequest:undefined
+      const generation=this.generation
+      const reply=(error?:string)=>{
+        if(generation!==this.generation||this.disposed||f.gone)return
+        if(request)this.post(f,{type:'panelResult',request,error})
+        else if(error)this.tip(f,error)
+      }
+      void this.handle(f,m as Action).then(()=>reply(),e=>reply(err(e)))
+    })
     web.html=html(web,this.ctx)
     // Render immediately. Session restoration and the model catalog can involve
     // separate network calls, neither of which should leave an empty Webview.
@@ -562,8 +575,17 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
         if(target.run!==r&&this.active.get(s.id)===r)this.show(target,r)
         break
       }
-      case 'history':{const offset=typeof m.offset==='number'&&Number.isSafeInteger(m.offset)&&m.offset>0?Math.min(m.offset,1000000):0;const rows=this.summaries(String(m.query||''),m.archived===true,offset);this.post(f,{type:'history',session:s.id,items:rows.slice(0,50),offset,more:rows.length>50,request:m.request});break}
-      case 'load':await this.switchTo(f,id);break
+      case 'history':{
+        if(KINOWEFT_LOCAL_PREVIEW&&m.request==='panel'){
+          const index=sessionIndex(this.history.search('',false,0,-1),this.history.search('',true,0,-1),this.history.groups())
+          this.post(f,{type:'history',session:s.id,request:'panel',token:m.token,...index});break
+        }
+        const offset=typeof m.offset==='number'&&Number.isSafeInteger(m.offset)&&m.offset>0?Math.min(m.offset,1000000):0;const rows=this.summaries(String(m.query||''),m.archived===true,offset);this.post(f,{type:'history',session:s.id,items:rows.slice(0,50),offset,more:rows.length>50,request:m.request});break}
+      case 'load':{
+        await this.switchTo(f,id)
+        if(KINOWEFT_LOCAL_PREVIEW&&m.panelRequest)check(f.run.session.id===id,'会话未在此窗口打开')
+        break
+      }
       case 'sessions':{
         check(Array.isArray(m.ids)&&m.ids.length<=10000&&typeof m.op==='string','请选择会话')
         await this.batch(m.ids,m.op as SessionOperation);break
@@ -573,7 +595,10 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
         const run=this.get(id),session=run.session
         check(session.revision&&!run.running&&!run.queue.length,'当前会话暂时无法重命名')
         check(session.title===m.previous,'标题已更改，请重试')
-        session.title=required(m.title,120).trim();run.save();this.post(f,{type:'refreshHistory'});break
+        const previous=session.title
+        session.title=required(m.title,120).trim()
+        try{run.save()}catch(error){session.title=previous;throw error}
+        this.post(f,{type:'refreshHistory'});break
       }
       case 'archiveSession':{
         const entry=this.get(id).session

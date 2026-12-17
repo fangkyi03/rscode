@@ -94,3 +94,15 @@ test('group edits include archived sessions, preserve dates and roll back on sta
  db.editGroup('Review','',live);assert.equal(db.load(a.id).group,undefined);assert.equal(db.load(b.id).archived,true)
  assert.equal(db.load(a.id).updated,updated);assert.deepEqual(db.groups(),['Work'])
 })
+
+test('picker index covers older conversations, archived members and empty groups without exporting message data',async t=>{
+ const {sessionIndex}=await import('../src/sessions.ts')
+ const {db,other,items}=fixture(t)
+ const past=items[0];past.entries=[{id:'draft',time:Date.now(),model:'a',modelName:'a',turn:'t',mode:'agent',message:{role:'user',content:'private content'}}];db.save(past)
+ db.group([past,items[1]],'Saved');db.updateSessions([past.id],{archived:true},new Map([[past.id,past]]));db.createGroup('Empty')
+ for(let i=0;i<60;i++)db.save(newSession())
+ const index=sessionIndex(db.search('',false,0,-1),db.search('',true,0,-1),db.groups())
+ assert.equal(index.items.length,65);assert.equal(index.items.find(s=>s.id===past.id)?.archived,true)
+ assert.deepEqual(index.groups.map(g=>[g.name,g.sessionIds]),[['Saved',[items[1].id,past.id]],['Empty',[]]])
+ assert.ok(!JSON.stringify(index).includes('private content'));assert.deepEqual(sessionIndex(other.search(),other.search('',true),other.groups()),{items:[],groups:[]})
+})

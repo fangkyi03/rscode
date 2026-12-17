@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { chromium } from 'playwright'
+import { permissionRules } from '../src/permissions.ts'
 
 const dist = join(import.meta.dirname, '../.cache/local/dist')
 const models = ['GPT Test', 'Claude Sonnet', 'Gemini Test'].map((name, i) => ({
@@ -174,7 +175,13 @@ test('resume one workspace session once, restore its model and start another cle
     (item) =>
       dispatchEvent(
         new MessageEvent('message', {
-          data: { type: 'history', request: 'panel', session: 'one', items: [item] },
+          data: {
+            type: 'history',
+            request: 'panel',
+            token: sent.findLast((a) => a.type === 'history').token,
+            session: 'one',
+            items: [item],
+          },
         }),
       ),
     session,
@@ -209,7 +216,13 @@ test('a prompt sent during history loading only reaches the new conversation', a
     (item) =>
       dispatchEvent(
         new MessageEvent('message', {
-          data: { type: 'history', request: 'panel', session: 'one', items: [item] },
+          data: {
+            type: 'history',
+            request: 'panel',
+            token: sent.findLast((a) => a.type === 'history').token,
+            session: 'one',
+            items: [item],
+          },
         }),
       ),
     session,
@@ -514,4 +527,172 @@ test('multiple choices and a custom answer are submitted together exactly once',
     await page.evaluate(() => sent.filter((a) => a.type === 'decide').map((a) => [a.id, a.approved, a.note])),
     [['multiple', true, '中文, 英文, 日语']],
   )
+})
+
+async function openIndex(t) {
+  const { page, update } = await panel(t, 430)
+  await update({})
+  await page.getByLabel('Session history', { exact: true }).click()
+  await page.waitForFunction(() => sent.some((a) => a.type === 'history'))
+  await page.evaluate(() => {
+    const items = [
+      { id: 'two', title: 'Saved work', updated: Date.now(), count: 2 },
+      { id: 'three', title: 'Archived work', archived: true, updated: Date.now(), count: 1 },
+    ]
+    dispatchEvent(
+      new MessageEvent('message', {
+        data: {
+          type: 'history',
+          request: 'panel',
+          token: sent.findLast((a) => a.type === 'history').token,
+          session: 'one',
+          items,
+        },
+      }),
+    )
+  })
+  await page.getByText('Saved work', { exact: true }).waitFor()
+  return { page, update }
+}
+async function completeOperation(page, type, error) {
+  await page.waitForFunction((type) => sent.some((a) => a.type === type && a.panelRequest), type)
+  return page.evaluate(
+    ({ type, error }) => {
+      const action = sent.findLast((a) => a.type === type)
+      dispatchEvent(
+        new MessageEvent('message', { data: { type: 'panelResult', request: action.panelRequest, error } }),
+      )
+      return action
+    },
+    { type, error },
+  )
+}
+
+test('single archive and unarchive use the selected history row without switching chats', async (t) => {
+  const { page } = await openIndex(t)
+  await page.getByText('Saved work', { exact: true }).hover()
+  await page.getByTitle('Archive session', { exact: true }).click()
+  const archive = await completeOperation(page, 'sessions')
+  assert.deepEqual([archive.session, archive.ids, archive.op], ['one', ['two'], 'archive'])
+  await page.getByText('Archived sessions', { exact: true }).click()
+  const row = page.locator('#sessions-list-row-three')
+  await row.hover()
+  await row.getByTitle('Unarchive session', { exact: true }).click()
+  await page.waitForFunction(() => sent.some((a) => a.op === 'restore'))
+  const restore = await completeOperation(page, 'sessions')
+  assert.deepEqual([restore.session, restore.ids, restore.op], ['one', ['three'], 'restore'])
+  assert.equal(await page.evaluate(() => sent.some((a) => a.type === 'load' || a.type === 'new')), false)
+})
+
+test('a rejected archive or rename restores the previous title and row', async (t) => {
+  const { page } = await openIndex(t)
+  const row = page.locator('#sessions-list-row-two')
+  await row.hover()
+  await row.getByTitle('Archive session', { exact: true }).click()
+  await completeOperation(page, 'sessions', '仍有任务')
+  await row.hover()
+  await row.getByTitle('Rename session', { exact: true }).click()
+  await page.keyboard.type('Changed')
+  await page.keyboard.press('Enter')
+  const rename = await completeOperation(page, 'renameSession', '标题已更改')
+  assert.deepEqual([rename.id, rename.previous, rename.title], ['two', 'Saved work', 'Changed'])
+  await page.getByText('Saved work', { exact: true }).first().waitFor()
+  assert.equal(await page.getByText('Changed', { exact: true }).count(), 0)
+})
+
+test('a declined switch never replays the deferred prompt into the previous session', async (t) => {
+  const { page, update } = await openIndex(t)
+  await page.getByText('Saved work', { exact: true }).click()
+  await page.waitForFunction(() => sent.some((a) => a.type === 'load'))
+  const input = page.getByLabel('Message input', { exact: true })
+  await input.fill('intended for two')
+  await input.press('Enter')
+  await completeOperation(page, 'load', '会话未在此窗口打开')
+  await update({ rows: [{ id: 'old', role: 'assistant', text: 'previous reply' }] })
+  await update({ session: { ...initial.session, id: 'two' } })
+  await page.getByLabel('Send message', { exact: true }).waitFor()
+  assert.equal(await page.evaluate(() => sent.some((a) => a.type === 'send')), false)
+})
+
+for (const [width, name, wrap] of [
+  [300, 'GPT-6.3 Astro ' + 'Ultra'.repeat(18), true],
+  [415, 'GPT-6.3 Astro ' + 'VeryLongModel'.repeat(5), true],
+  [640, 'GPT Test', false],
+])
+  test(`model text and effort controls fit in the popup at ${width}px`, async (t) => {
+    const { page, update } = await panel(t, width)
+    await update({ models: [{ ...models[0], name }, models[1]] })
+    await page.getByTitle('Show command menu (/)').click()
+    const row = page.getByText('Switch model', { exact: true }).locator('../..')
+    const model = row.getByText(name, { exact: true })
+    await model.waitFor()
+    const layout = await model.evaluate((el) => {
+      const menu = el.closest('[class^="commandList_"]')
+      const label = el.previousElementSibling.firstElementChild
+      const bounds = menu.getBoundingClientRect()
+      const controls = [
+        label,
+        el,
+        menu.querySelector('[title="Click or drag to set effort level"]'),
+        menu.querySelector('[title="Toggle extended thinking mode"]').lastElementChild,
+      ]
+      return {
+        overflow: menu.scrollWidth - menu.clientWidth,
+        wrapped: el.getBoundingClientRect().top >= label.getBoundingClientRect().bottom,
+        fits: controls.every((control) => {
+          const box = control.getBoundingClientRect()
+          return (
+            box.width > 0 &&
+            box.left >= bounds.left &&
+            box.right <= bounds.right + 1 &&
+            control.scrollWidth <= control.clientWidth + 1 &&
+            control.scrollHeight <= control.clientHeight + 1
+          )
+        }),
+      }
+    })
+    assert.deepEqual(layout, { overflow: 0, wrapped: wrap, fits: true })
+    await row.click()
+    const option = page.getByRole('option').filter({ hasText: name })
+    await option.waitFor()
+    assert.equal(
+      await option.evaluate(
+        (el) =>
+          el.scrollWidth <= el.clientWidth &&
+          el.lastElementChild.getBoundingClientRect().right <= el.getBoundingClientRect().right,
+      ),
+      true,
+    )
+    await page.getByRole('option').filter({ hasText: models[1].name }).click()
+    await page.waitForFunction(() => sent.some((m) => m.type === 'model' && m.model === 'cloud:model-1'))
+  })
+
+test('Permissions shows session rules and revokes automatic reading on this session only', async (t) => {
+  const { page, update } = await panel(t, 340)
+  const open = async (readApproved) => {
+    const mode = readApproved ? 'edits' : 'plan'
+    const options = { trusted: true, readApproved, cliReady: true, tools: true, mode, external: true }
+    await update({
+      ...options,
+      workspaceRoot: '/demo/project',
+      session: { ...initial.session, mode },
+      permissionRules: permissionRules(options),
+    })
+    await page.getByTitle('Show command menu (/)').click()
+    await page.getByText('Permissions', { exact: true }).click()
+    await page.getByText('/demo/project', { exact: true }).waitFor()
+    assert.doesNotMatch(
+      await page.locator('body').innerText(),
+      /此操作尚未连接|Enterprise managed|Add rule|Couldn’t load/,
+    )
+  }
+  await open(true)
+  await page.getByText('Allow (2)', { exact: true }).waitFor()
+  await page.getByRole('button', { name: '撤销自动读取' }).click()
+  assert.deepEqual(await page.evaluate(() => sent.filter((m) => m.type === 'revoke')), [
+    { type: 'revoke', session: 'one' },
+  ])
+  await open(false)
+  await page.getByText('Deny (4)', { exact: true }).waitFor()
+  assert.equal(await page.getByRole('button', { name: '撤销自动读取' }).count(), 0)
 })

@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { homedir } from 'node:os'
 import { join, sep } from 'node:path'
 import {
+  appendFileSync,
   cpSync,
   existsSync,
   lstatSync,
@@ -60,6 +61,7 @@ export async function buildPreview() {
     cpSync(source(), dist, { recursive: true })
     verify(dist)
     brand(dist)
+    appendFileSync(join(dist, 'index.css'), '\n' + readFileSync('preview/overrides.css', 'utf8'))
     cpSync('preview/bridge.js', join(dist, 'bridge.js'))
     await build({
       entryPoints: ['src/extension.ts'],

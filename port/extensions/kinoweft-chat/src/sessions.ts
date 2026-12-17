@@ -25,3 +25,17 @@ export function selectedSessions(rows:Summary[],selection:string[],id:string,anc
  if(next.has(id))next.delete(id);else next.add(id)
  return rows.filter(s=>next.has(s.id)).map(s=>s.id)
 }
+
+// The session picker filters locally. Give it every title, including archived
+// conversations, without serializing prompts, plans or file attachments.
+export function sessionIndex(active:Summary[],archived:Summary[],names:string[]){
+  const items=[...active,...archived].map(({id,title,updated,count,archived,group,unread,mode})=>({id,title,updated,count,archived,group,unread,mode}))
+  const members=new Map<string,string[]>()
+  for(const item of items){
+    if(!item.group)continue
+    if(!members.has(item.group))members.set(item.group,[])
+    members.get(item.group)!.push(item.id)
+  }
+  const groups=names.map(name=>({id:name,name,collapsed:false,sessionIds:members.get(name)??[]}))
+  return {items,groups}
+}

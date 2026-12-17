@@ -6,7 +6,8 @@
   let state,
     loaded = false,
     channel = '',
-    queued = [],
+    indexRequest,
+    groups = [],
     sending = false,
     seen = new Set(),
     pending,
@@ -43,6 +44,9 @@
       if (!text.includes('@' + name) && !text.includes('@' + JSON.stringify(name))) choices.delete(name)
     }
   })
+  window.addEventListener('kinoweft-revoke-read', ({ detail }) => {
+    if (!switching && state?.session.id === detail && state.readApproved) action('revoke')
+  })
   const resetChoices = () => {
     finishLookup()
     candidates.clear()
@@ -56,6 +60,59 @@
   const action = (type, extra = {}) => native.postMessage({ type, session: state?.session.id, ...extra })
   const call = (type, extra = {}, requestId = uid()) =>
     emit({ type: 'request', channelId: channel, requestId, request: { type, ...extra } })
+  const operations = new Map()
+  function perform(type, data, complete) {
+    const panelRequest = uid()
+    operations.set(panelRequest, complete)
+    action(type, { ...data, panelRequest })
+  }
+  function listIndex(ready) {
+    if (indexRequest) {
+      indexRequest.waiters.push(ready)
+      return
+    }
+    const token = uid()
+    indexRequest = { token, waiters: [ready] }
+    action('history', { query: '', request: 'panel', token })
+  }
+  function listed(h) {
+    return {
+      id: h.id,
+      isCurrentWorkspace: true,
+      lastActivity: h.updated,
+      archived: !!h.archived,
+      sessionId: h.id,
+      summary: h.title,
+      title: h.title,
+      customTitle: h.title,
+      lastModified: h.updated,
+      lastModifiedTime: h.updated,
+      createdAt: h.updated,
+      cwd: state.workspace,
+      messageCount: h.count,
+      permissionMode: { edits: 'acceptEdits', plan: 'plan' }[h.mode] || 'default',
+    }
+  }
+  function historyAction(send, type, data, success) {
+    perform(type, data, (error) => {
+      if (error) {
+        send(type === 'renameSession' ? { skipped: true, error } : { type: 'error', error })
+        return
+      }
+      if (type === 'sessions') {
+        const ids = new Set(data.ids)
+        for (const row of history)
+          if (ids.has(row.id)) {
+            if (data.op === 'archive' || data.op === 'restore') row.archived = data.op === 'archive'
+            else row.unread = data.op === 'unread'
+          }
+      } else if (type === 'renameSession') {
+        const row = history.find((h) => h.id === data.id)
+        if (row) row.title = data.title
+      }
+      send(success)
+    })
+  }
   const model = () => state.session.model.replace(/^cloud:/, '')
   const mode = () => ({ edits: 'acceptEdits', plan: 'plan' })[state.session.mode] || 'default'
   const config = () => ({
@@ -344,7 +401,16 @@
       const subsequent = launchCount++ > 0
       if (m.resume && m.resume !== state.session.id) {
         switching = { target: m.resume, messages: [] }
-        action('load', { id: m.resume })
+        const attempt = switching
+        perform('load', { id: m.resume }, (error) => {
+          if (!error || switching !== attempt || channel !== m.channelId) return
+          // A cancelled restore or a conversation revealed in a different tab
+          // cannot take ownership of prompts meant for this channel.
+          switching.messages.length = 0
+          switching.failed = error
+          io(reply({ text: error }))
+          result(error)
+        })
         return
       }
       if (subsequent && !m.resume && state.rows.length) {
@@ -373,6 +439,16 @@
           m.request?.type,
         ))
     ) {
+      if (switching.failed) {
+        if (m.type === 'io_message') result(switching.failed)
+        else
+          emit({
+            type: 'response',
+            requestId: m.requestId,
+            response: { type: m.request.type + '_response', error: switching.failed },
+          })
+        return
+      }
       switching.messages.push(m)
       return
     }
@@ -467,20 +543,33 @@
         return
       }
       case 'list_sessions_request':
-        queued.push(send)
-        action('history', { query: '', request: 'panel' })
-        return
+        return listIndex(() => send({ sessions: history.map(listed), sessionIds: history.map((h) => h.id) }))
+      case 'resolve_session_request':
+        return listIndex(() => {
+          const row = history.find((h) => h.id === r.sessionId)
+          send({ session: row && listed(row) })
+        })
       case 'get_session_groups':
-        return send({ groups: [] })
+        return listIndex(() => send({ groups }))
+      case 'set_session_unread':
+        return historyAction(send, 'sessions', { ids: [r.sessionKey], op: r.unread ? 'unread' : 'read' }, {})
       case 'get_collapsed_panel_sections':
         return send({ sections: [] })
       case 'get_session_list_filter':
         return send({})
+      case 'archive_session':
+      case 'unarchive_session':
       case 'unarchive_sessions':
-      case 'archive_sessions':
-        if (!r.ifArchived)
-          action('sessions', { ids: r.sessionIds, op: type === 'archive_sessions' ? 'archive' : 'restore' })
-        return send({ sessionIds: r.ifArchived ? [] : r.sessionIds })
+      case 'archive_sessions': {
+        const ids = type.endsWith('_sessions') ? r.sessionIds : [r.sessionId]
+        if (!Array.isArray(ids)) return send({ error: '无效的会话选择' })
+        const selected = r.ifArchived
+          ? ids.filter((id) => history.some((h) => h.id === id && h.archived))
+          : ids
+        if (!selected.length) return send({ sessionIds: [] })
+        const op = type.startsWith('archive_') ? 'archive' : 'restore'
+        return historyAction(send, 'sessions', { ids: selected, op }, { saved: true, sessionIds: selected })
+      }
       case 'set_model': {
         const id = typeof r.model === 'string' ? r.model : r.model?.value
         if (!state.models.some((v) => v.id === id)) return send({ type: 'error', error: '模型不可用' })
@@ -489,14 +578,26 @@
       }
       case 'get_applied_settings':
         return send({ applied: { model: model(), effort: state.effort } })
+      case 'list_permission_rules': {
+        if (switching) return send({ error: '正在切换会话，请稍后重试' })
+        return send({
+          state: {
+            rules: state.permissionRules.map((rule) => ({ ...rule, source: 'session' })),
+            originalCwd: state.workspaceRoot || state.workspace || '未打开工作区',
+            workspaceDirectories: [],
+            readOnly: true,
+            revokeSession: state.trusted && state.readApproved ? state.session.id : undefined,
+          },
+        })
+      }
       case 'set_permission_mode':
         if (!['default', 'acceptEdits', 'plan'].includes(r.mode)) return send({ isDeclined: true })
         if (pending?.kind === 'plan' && r.userInitiated === false) {
           pending.acceptEdits = r.mode === 'acceptEdits'
-          break
+          return send({ success: true })
         }
         action('mode', { mode: { default: 'agent', acceptEdits: 'edits', plan: 'plan' }[r.mode] })
-        break
+        return send({ success: true })
       case 'apply_settings':
         if (r.settings?.effortLevel)
           action('effort', { model: state.session.model, effort: r.settings.effortLevel })
@@ -561,12 +662,16 @@
       case 'get_context_usage':
         return send({ totalTokens: state.estimated })
       case 'rename_session':
-        action('renameSession', {
-          id: r.sessionId,
-          previous: history.find((h) => h.id === r.sessionId)?.title || state.session.title,
-          title: r.title,
-        })
-        break
+        return historyAction(
+          send,
+          'renameSession',
+          {
+            id: r.sessionId,
+            previous: history.find((h) => h.id === r.sessionId)?.title || state.session.title,
+            title: r.title,
+          },
+          { skipped: false },
+        )
       case 'get_status':
         return send({ status: state.phase })
       case 'open_markdown_preview':
@@ -638,24 +743,25 @@
       else sync()
     } else if (m.type === 'files') {
       if (lookup && m.request === lookup.request && m.session === state.session.id) finishLookup(m.items)
+    } else if (m.type === 'panelResult') {
+      const complete = operations.get(m.request)
+      if (!complete) return
+      operations.delete(m.request)
+      complete(m.error)
+    } else if (m.type === 'refreshHistory' && loaded) {
+      call('session_store_changed')
+      call('session_groups_changed')
     } else if (m.type === 'history' && m.request === 'panel') {
-      if (m.session && state.session.id !== m.session) return
+      if (!indexRequest || m.token !== indexRequest.token) return
+      const { waiters } = indexRequest
+      indexRequest = undefined
+      if (m.session !== state.session.id) {
+        for (const ready of waiters) listIndex(ready)
+        return
+      }
       history = m.items
-      const sessions = history.map((h) => ({
-        id: h.id,
-        isCurrentWorkspace: true,
-        lastActivity: h.updated,
-        archived: !!h.archived,
-        sessionId: h.id,
-        summary: h.title,
-        title: h.title,
-        lastModified: h.updated,
-        lastModifiedTime: h.updated,
-        createdAt: h.updated,
-        cwd: state.workspace,
-        messageCount: h.count,
-      }))
-      for (const send of queued.splice(0)) send({ sessions, sessionIds: sessions.map((v) => v.id) })
+      groups = m.groups || []
+      for (const ready of waiters) ready()
     } else if (m.type === 'snippet' || m.type === 'draft') call('insert_at_mention', { text: m.text })
     else if (m.type === 'notify' && channel) {
       io(reply({ text: m.text }))

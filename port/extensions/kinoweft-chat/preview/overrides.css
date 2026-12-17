@@ -1,0 +1,27 @@
+/* Keep the label and the selected model together only when both fit. */
+[role='option']:has(> [class^='modelIndicator_']) {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+[role='option']:has(> [class^='modelIndicator_']) > [class^='commandContent_'] {
+  flex: 1 0 max-content;
+  max-width: 100%;
+}
+[role='option'] > [class^='modelIndicator_'] {
+  min-width: 0;
+  max-width: 100%;
+  margin-inline-start: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+  text-align: end;
+}
+
+/* Reserve space for the check mark even for unbroken provider/model IDs. */
+[role='option'] > [class^='modelContent_'] {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+[role='option'] > [class^='modelContent_'] + [class^='checkIcon_'] {
+  flex-shrink: 0;
+}

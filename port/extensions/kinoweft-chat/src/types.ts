@@ -38,6 +38,7 @@ export type SideExchange={id:string;question:string;answer:string;pending?:boole
 export type Phase='idle'|'thinking'|'streaming'|'approval'|'tool'|'stopping'
 export type AuthState={stage:'restoring'|'signedOut'|'opening'|'waiting'|'exchanging'|'expired'|'offline'|'signedIn'|'signingOut';error?:string;attempt?:string;opened?:boolean;canCopy?:boolean}
 export type PublicState={
+  permissionRules?:import('./permissions.ts').PermissionRule[];workspaceRoot?:string;
   scrollToBottomOnSend?:boolean;contextUsageThreshold?:number;showMessageTimestamps?:boolean;pinPrompt?:boolean;earlier?:boolean;later?:boolean;useCtrlEnterToSend?:boolean;escapeStopsGeneration?:boolean;enableNewConversationShortcut?:boolean;enableReopenClosedSessionShortcut?:boolean;
   auth?:AuthState;localLogin?:boolean;
   scope:string;workspace:string;trusted:boolean;profile?:Profile;models:Model[];catalogVersion?:number;loading?:boolean;authBusy?:boolean;
