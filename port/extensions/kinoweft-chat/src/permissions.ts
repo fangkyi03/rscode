@@ -9,6 +9,7 @@ export function permissionRules(options: {
   tools: boolean
   mode: Mode
   readApproved: boolean
+  blockCommands?: boolean
   external: boolean
 }): PermissionRule[] {
   const { trusted, cliReady, tools, mode, readApproved, external } = options
@@ -25,8 +26,8 @@ export function permissionRules(options: {
     { rule: '读取和搜索工作区文件', behavior: readApproved ? 'allow' : 'ask' },
     { rule: '创建和修改普通文件', behavior: mode === 'edits' ? 'allow' : restricted },
     { rule: '修改受保护文件或 Notebook、删除文件', behavior: restricted },
-    { rule: '执行终端命令', behavior: restricted },
+    { rule: '执行终端命令', behavior: options.blockCommands?'deny':restricted },
   )
-  if (external) rules.push({ rule: '调用已配置的 MCP 和插件', behavior: restricted })
+  if (external) rules.push({ rule: '调用已配置的 MCP 和插件', behavior: options.blockCommands?'deny':restricted })
   return rules
 }

@@ -32,3 +32,20 @@ export function failureDetails(value:unknown,at?:string){
  if(typeof message.actualOutput==='string')lines.push('实际输出\n'+message.actualOutput)
  return redact(lines.filter(Boolean).join('\n\n')).slice(0,32000)
 }
+
+// Only include source and bounded text outputs, never rendered HTML or binary data.
+export function cellDetails(file:string,index:number,source:string,outputs:readonly {items:readonly {mime:string;data:Uint8Array}[]}[],dirty:boolean){
+ const errorMime='application/vnd.code.notebook.error'
+ let error=false,remaining=32000
+ const parts=[`${file} · 单元格 ${index+1}${dirty?'（未保存）':''}`,source]
+ for(const output of outputs){
+   const item=output.items.find(v=>v.mime===errorMime)??output.items.find(v=>['text/plain','application/vnd.code.notebook.stdout','application/vnd.code.notebook.stderr','application/json'].includes(v.mime))
+   if(!item)continue
+   if(item.mime===errorMime)error=true
+   if(remaining<=0)continue
+   const chunk=new TextDecoder().decode(item.data.subarray(0,remaining))
+   parts.push('输出\n'+chunk+(item.data.length>remaining?'\n（已截断）':''))
+   remaining-=Math.max(64,item.data.length)
+ }
+ return {error,body:redact(parts.join('\n\n'))}
+}

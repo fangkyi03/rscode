@@ -79,7 +79,7 @@ test('local extension loads the branded view, with no alternate chat entry', () 
 test('Google sign-in stays in the KinoWeft host', async (t) => {
   const { page, update } = await panel(t, 340)
   await update({ profile: null })
-  await page.getByRole('button', { name: '使用 Google 登录 KinoWeft' }).click()
+  await page.getByRole('button', { name: '使用 Google 登录' }).click()
   assert.equal(await page.evaluate(() => sent.at(-1).type), 'login')
   await update({})
   await page.getByRole('img', { name: 'KinoWeft' }).waitFor()

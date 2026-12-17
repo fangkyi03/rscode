@@ -7,11 +7,11 @@ export const scopeKey=(root:string,account:string)=>createHash('sha256').update(
 export const newSession=(model='',mode:Mode='agent'):Session=>({id:randomUUID(),title:'',model,mode,effort:'default',archived:false,updated:Date.now(),revision:0,entries:[]})
 export function branch(s:Session,end=s.entries.length){
   const copy=newSession(s.model,s.mode)
-  copy.effort=s.effort;copy.parent=s.id;copy.title='分支 · '+(s.title||'新会话').replace(/^分支 · /,'');copy.group=s.group
+  copy.blockCommands=s.blockCommands;copy.outputStyle=s.outputStyle;copy.effort=s.effort;copy.parent=s.id;copy.title='分支 · '+(s.title||'新会话').replace(/^分支 · /,'');copy.group=s.group
   copy.entries=structuredClone(s.entries.slice(0,end));return copy
 }
 export function summary(s:Session):Summary {
-  return {id:s.id,title:s.title,updated:s.updated,model:s.model,mode:s.mode,archived:s.archived,parent:s.parent,pinned:s.pinned,group:s.group,count:s.entries.length}
+  return {outputStyle:s.outputStyle,blockCommands:s.blockCommands,id:s.id,title:s.title,updated:s.updated,model:s.model,mode:s.mode,archived:s.archived,parent:s.parent,pinned:s.pinned,group:s.group,count:s.entries.length}
 }
 export function row(e:Entry):Row {
   const {message,...meta}=e
@@ -79,8 +79,15 @@ export class History {
     this.updateSessions([],{group:next},live,name)
   }
   memory(){return String(this.db.prepare('SELECT body FROM memory WHERE scope=?').get(this.scope)?.body??'')}
-  remember(body:string){
+  remember(body:string,previous?:string){
     check(body.length<=16000,'项目记忆最多 16000 个字符')
+    if(previous!==undefined){
+      this.db.exec('BEGIN IMMEDIATE')
+      try{
+        check(previous===this.memory(),'项目记忆已在另一个窗口修改，请重新加载')
+        this.remember(body);this.db.exec('COMMIT');return
+      }catch(e){this.db.exec('ROLLBACK');throw e}
+    }
     if(!body.trim())this.db.prepare('DELETE FROM memory WHERE scope=?').run(this.scope)
     else this.db.prepare('INSERT INTO memory VALUES(?,?) ON CONFLICT(scope) DO UPDATE SET body=excluded.body').run(this.scope,body.trim())
   }

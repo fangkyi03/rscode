@@ -17,7 +17,7 @@ import {Editor,chip,setting} from './editor.ts'
 import {Jobs,bundledCli} from './processes.ts'
 import {Conversation,type Services} from './session.ts'
 import {estimate,sessionUsage} from './turn.ts'
-import {imageAttachment,pickedFiles} from './files.ts'
+import {safePath,imageAttachment,pickedFiles} from './files.ts'
 import {usageAmount,check,err,effortFor,preferredEffort,modelKey,modes,required,isData,type Mode,type Session,type Action,type PublicState,type Model,type Profile,type Summary,type Attachment,type Approval,type PlanReview} from './types.ts'
 const viewType='kinoweft.session'
 declare const KINOWEFT_SERVICE:string
@@ -215,7 +215,7 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
     if(!f.ready||f.gone||this.disposed)return
     const r=f.run,s=r.session,auto=this.automatic(r),latest=s.entries.findLast(e=>e.usage)?.usage
     const state:PublicState={auth:this.auth,localLogin:this.transport.gateway.localLogin,project:this.project.info,memory:this.trusted?this.memory:'',usingMemory:r.usingMemory,rules:r.rules.map(a=>a.label),todos:r.todos,hookEnabled:r.hookEnabled,cliReady:this.cliReady,scope:this.history.scope,workspace:path.basename(this.root),trusted:this.trusted,models:this.models,catalogVersion:this.catalogVersion,loading:this.loading,authBusy:!!this.login,profile:this.profile,session:summary(s),effort:s.effort,...messagePage(s.entries,f.at),scrollToBottomOnSend:setting('scrollToBottomOnSend',true),contextUsageThreshold:setting('contextUsageThreshold',50),showMessageTimestamps:setting('showMessageTimestamps',true),pinPrompt:setting('pinPrompt',true),useCtrlEnterToSend:setting('useCtrlEnterToSend',false),escapeStopsGeneration:setting('escapeStopsGeneration',true),enableNewConversationShortcut:setting('enableNewConversationShortcut',false),enableReopenClosedSessionShortcut:setting('enableReopenClosedSessionShortcut',true),total:s.entries.length,activity:r.activity,phase:r.phase,stream:r.stream,streamModel:r.streamModel,changes:r.changes,pending:r.pending?{...r.pending,proposal:undefined}:undefined,plan:r.session.plan,queuePaused:r.queuePaused,queue:r.queue.map(q=>({id:q.id,text:q.prompt.text,mode:q.prompt.mode,model:q.prompt.model,effort:q.prompt.effort,labels:q.prompt.attachments.map(a=>a.label)})),automatic:auto?chip(auto):undefined,attachments:r.attachments.map(chip),usage:sessionUsage(s.entries),estimated:latest?latest.input_tokens+latest.output_tokens:estimate(r.stream),error:r.error,notice:r.notice,recent:!s.entries.length&&this.profile?this.history.search('',false,0,6).map(m=>({...m,running:this.active.get(m.id)?.running,pending:!!(this.active.get(m.id)?.pending||this.active.get(m.id)?.session.plan||m.pending)})):[],jobs:[...this.delegation.list(s.id),...this.jobs.list(s.id)],toolNames:this.configured,skillNames:this.project.info.skills.map(v=>v.name),sideThread:r.sideThread,isTab:!!f.panel,focusMode:this.focusMode,attachOpenFile:setting('attachOpenFile',true),attachSelection:setting('attachSelection',true),readApproved:r.readApproved,cloudError:this.cloudError}
-    state.permissionRules=permissionRules({trusted:this.trusted,cliReady:this.cliReady,tools:!!r.model?.tools,mode:s.mode,readApproved:r.readApproved,external:!!this.configured.length})
+    state.permissionRules=permissionRules({trusted:this.trusted,cliReady:this.cliReady,tools:!!r.model?.tools,mode:s.mode,readApproved:r.readApproved,external:!!this.configured.length,blockCommands:s.blockCommands})
     if(this.trusted)state.workspaceRoot=this.root
     if(f.panel)f.panel.title=s.title||'KinoWeft Chat'
     this.post(f,{type:'state',state})
@@ -271,12 +271,12 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
       if(!isData(m)||typeof m.type!=='string')return
       const request=KINOWEFT_LOCAL_PREVIEW&&typeof m.panelRequest==='string'?m.panelRequest:undefined
       const generation=this.generation
-      const reply=(error?:string)=>{
+      const reply=(error?:string,result?:unknown)=>{
         if(generation!==this.generation||this.disposed||f.gone)return
-        if(request)this.post(f,{type:'panelResult',request,error})
+        if(request)this.post(f,{type:'panelResult',request,error,result})
         else if(error)this.tip(f,error)
       }
-      void this.handle(f,m as Action).then(()=>reply(),e=>reply(err(e)))
+      void this.handle(f,m as Action).then(result=>reply(undefined,result),e=>reply(err(e)))
     })
     web.html=html(web,this.ctx)
     // Render immediately. Session restoration and the model catalog can involve
@@ -334,14 +334,15 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
     if(!newChat&&current?.panel){current.panel.reveal();return current}
     return this.tab(newChat?undefined:this.sidebar?.run)
   }
-  async fix(item:Attachment){
+  async fix(item:Attachment,prompt?:string){
     const signal=this.lifetime.signal
     await this.init;signal.throwIfAborted();this.guard()
     const f=await this.targetFrame();signal.throwIfAborted()
     check(this.profile,'请先登录，再从原位置执行修复');check(!f.run.pending&&!f.run.session.plan,'请先完成当前审批')
     f.run.attach(item)
     this.post(f,{type:'focus'})
-    this.post(f,{type:'snippet',session:f.run.session.id,text:item.label.endsWith('测试失败')?'请修复这个失败的测试，并重新运行验证。':'请修复这些诊断问题并验证结果。'})
+    const text=prompt??(item.label.endsWith('测试失败')?'请修复这个失败的测试，并重新运行验证。':'请修复这些诊断问题并验证结果。')
+    if(text)this.post(f,{type:'snippet',session:f.run.session.id,text})
   }
   private async focusEditor(){
     const editor=vscode.window.visibleTextEditors.find(e=>e.document.uri.scheme==='file')
@@ -649,7 +650,9 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
       }
       case 'side':{
         check(!this.login&&!f.showingHistory,'请先返回聊天')
-        await r.askSide(required(m.text,20000));break
+        const response=await r.askSide(required(m.text,20000))
+        if(KINOWEFT_LOCAL_PREVIEW&&m.panelRequest){check(!response.error,response.error||'未获得回复');return response.answer}
+        break
       }
       case 'stopSide':r.stopSide();break
       case 'clearSide':r.stopSide(true);break
@@ -697,11 +700,22 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
       }
       case 'memorySave':{
         this.guard();check(this.profile,'请先登录');check(typeof m.value==='string','记忆格式无效')
-        this.history.remember(m.value);this.memory=this.history.memory();this.broadcast();this.tip(f,this.memory?'项目记忆已保存到本机':'已清空项目记忆');break
+        try{this.history.remember(m.value,typeof m.previous==='string'?m.previous:undefined)}finally{
+          this.memory=this.history.memory();if(!this.memory)for(const run of this.active.values())run.usingMemory=false
+          this.broadcast()
+        }
+        if(!m.panelRequest)this.tip(f,this.memory?'项目记忆已保存到本机':'已清空项目记忆');break
       }
-      case 'memoryUse':this.guard();check(this.profile&&this.memory,'请先保存项目记忆');r.usingMemory=!r.usingMemory;r.notify();break
-      case 'hooks':this.guard();check(!r.running,'请等待当前任务完成再切换 Hook');r.hookEnabled=!r.hookEnabled;r.notify();break
+      case 'memoryUse':this.guard();check(this.profile&&this.memory,'请先保存项目记忆');r.usingMemory=typeof m.value==='boolean'?m.value:!r.usingMemory;r.notify();break
+      case 'hooks':this.guard();check(!s.blockCommands,'当前会话禁止执行命令');check(!r.running,'请等待当前任务完成再切换 Hook');r.hookEnabled=!r.hookEnabled;r.notify();break
+      case 'memoryPreview':this.guard();await this.bridge.markdown('项目记忆',this.memory);break
       case 'projectFile':{
+        this.guard()
+        if(m.path==='AGENTS.md'&&!this.project.info.rules.includes(m.path)){
+          const uri=vscode.Uri.file(await safePath(this.root,m.path,true))
+          const exists=await vscode.workspace.fs.stat(uri).then(()=>true,()=>false)
+          await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(exists?uri:uri.with({scheme:'untitled'})));break
+        }
         const p=required(m.path);const info=this.project.info;check(info.rules.includes(p)||[...info.agents,...info.commands,...info.skills].some(d=>d.path===p),'未找到项目定义');await this.bridge.openFile(p);break
       }
       case 'editorFocus':await this.focusEditor();break
@@ -737,6 +751,22 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
         const user=s.entries[pos];const next=this.fork(f,s,pos)
         if(m.type==='edit'){this.post(f,{type:'draft',text:user.prompt??user.message.content});if(user.labels?.length)this.tip(f,'已建立分支，请重新确认需要的附件')}
         else next.submit({text:user.prompt??user.message.content,attachments:[],mode:s.mode,model:s.model,effort:s.effort,retry:user});break
+      }
+      case 'exportText':return exportText(s)
+      case 'openSettings':await vscode.commands.executeCommand('workbench.action.openSettings','@ext:'+this.ctx.extension.id);break
+      case 'problemReport':await this.bridge.markdown('KinoWeft 问题报告',`# KinoWeft ${this.ctx.extension.packageJSON.version} · ${process.platform} ${process.arch}\n\n## 操作步骤\n\n## 实际结果\n\n## 预期结果`);break
+      case 'terminalChat':{
+        this.guard();check(this.cliReady,'未安装当前平台的 KinoWeft CLI')
+        const terminal=vscode.window.createTerminal({name:'KinoWeft',cwd:this.root,shellPath:this.jobs.cli,shellArgs:['chat','--workspace',this.root,...(r.model?['--model',r.model.id]:[])]});terminal.show();break
+      }
+      case 'outputStyle':{
+        check(m.value==='default'||m.value==='concise'||m.value==='explanatory','无效的输出风格');s.outputStyle=m.value
+        if(s.revision&&!r.running)r.save();else r.notify();break
+      }
+      case 'blockCommands':{
+        this.guard();this.ensureIdle(r);check(typeof m.value==='boolean','无效的执行限制');s.blockCommands=m.value
+        if(s.blockCommands)r.hookEnabled=false
+        if(s.revision)r.save();else r.notify();break
       }
       case 'export':{const u=await vscode.window.showSaveDialog({title:'导出会话',filters:{Markdown:['md']},defaultUri:vscode.Uri.file(path.join(this.root||this.ctx.globalStorageUri.fsPath,'KinoWeft.md'))});if(u)await vscode.workspace.fs.writeFile(u,Buffer.from(exportText(s)));break}
       case 'focus':this.focusMode=typeof m.value==='boolean'?m.value:!this.focusMode;void this.ctx.globalState.update('focusMode',this.focusMode);this.broadcast();break
@@ -803,6 +833,19 @@ export function activate(ctx:vscode.ExtensionContext){
   }),vscode.commands.registerCommand('kinoweft.fixTestFailure',async value=>{
     if(!enabled())return
     try{await host.fix(host.bridge.failure(value))}catch(e){void vscode.window.showErrorMessage(err(e))}
+  }))
+  ctx.subscriptions.push(vscode.commands.registerCommand('kinoweft.addCellToChat',async value=>{
+    try{
+      if(isData(value)&&value.from==='cellContainer')await vscode.commands.executeCommand('notebook.cell.quitEdit')
+      const {item,prompt}=await host.bridge.notebookCell(value);await host.fix(item,prompt)
+    }catch(e){void vscode.window.showErrorMessage(err(e))}
+  }),vscode.commands.registerCommand('kinoweft.resolveMergeConflicts',async(...values:unknown[])=>{
+    if(!enabled())return
+    try{
+      const {item,skipped}=await host.bridge.mergeConflicts(values)
+      if(skipped)void vscode.window.showWarningMessage(`已跳过 ${skipped} 个不可引用的文件`)
+      await host.fix(item,'请解决所列文件的 Git 合并冲突，保留双方有效改动并验证结果。')
+    }catch(e){void vscode.window.showErrorMessage(err(e))}
   }))
   for(const name of ['quoteSelection','askAboutSelection'])ctx.subscriptions.push(vscode.commands.registerCommand('kinoweft.'+name,context=>host.selection(name,context)))
   for(const name of ['nextSession','previousSession','markSessionUnread','renameSessionTab','addSessionTabToGroup','toggleFocus','previousPrompt','nextPrompt','lastMessage','focusView','changes','plan','new'])ctx.subscriptions.push(vscode.commands.registerCommand('kinoweft.'+name,()=>host.shortcut(name).catch(e=>vscode.window.showErrorMessage(err(e)))))

@@ -66,6 +66,7 @@ export class Conversation {
       env.acceptEdits=()=>this.session.mode==='edits'
       env.transport=transport;env.modelKey=prompt.model;env.tasks=items=>{this.todos=items;this.notify()};env.currentTasks=()=>this.todos
       svc.enhance?.(this,env)
+      if(this.session.blockCommands){env.blockCommands=true;env.hooks=[];env.agents=[];env.configured=[]}
     }
     return {reviewPlan:prompt.mode==='plan'&&!shared,session:this.session,history:svc.history,transport,prompt,model,signal,env,steps:svc.maxSteps,hooks:{delta:s=>this.delta(s),phase:(text,kind)=>{this.activity=text;this.phase=kind;this.notify()},save:()=>{this.stream='';this.refreshChanges();this.notify(true)},omitted:n=>{this.notice=`模型上下文有限，本次省略了 ${n} 轮较早的消息。原文仍保存在历史中。`}}}
   }
@@ -113,6 +114,7 @@ export class Conversation {
       if(this.sideController===ctrl){this.sideController=undefined;item.pending=false;this.notify()}
       if(!this.disposed)this.svc.finished(this,true)
     }
+    return item
   }
   private finish(cloud:boolean){
     clearTimeout(this.timer);this.timer=undefined;this.phase='idle';this.activity='';this.controller=undefined;this.pending=undefined;this.stream='';this.streamModel=''

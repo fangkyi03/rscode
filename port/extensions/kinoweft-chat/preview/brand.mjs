@@ -50,6 +50,60 @@ export function brand(dir) {
     edits.push({ start: node.getStart(ast), end: node.end, text })
   }
   function visit(node) {
+    if (
+      ts.isCaseClause(node) &&
+      ts.isStringLiteral(node.expression) &&
+      node.parent.parent.expression.getText(ast) === 'Zo(pn.draft),pn.kind'
+    ) {
+      const target = {
+        'design-login': 'login',
+        'remote-control': 'help',
+        chrome: 'help',
+        skills: 'commands',
+        sandbox: 'sandbox',
+        tasks: 'tasks',
+      }[node.expression.text]
+      if (typeof target === 'string')
+        return replace(
+          node,
+          `case ${JSON.stringify(node.expression.text)}:window.dispatchEvent(new CustomEvent('kinoweft-panel',{detail:'${target}'}));return;`,
+        )
+    }
+    if (
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === 'sue' &&
+      ['e.modified_ms', 'i.modified_ms'].includes(node.arguments[0]?.getText(ast))
+    ) {
+      return replace(node, `(${node.arguments[0].getText(ast)}?${node.getText(ast)}:"")`)
+    }
+    if (ts.isMethodDeclaration(node) && node.body) {
+      const method = node.name.getText(ast)
+      if (['showLogin', 'openFeedbackDialog', 'signOut'].includes(method)) {
+        const target = { showLogin: 'login', openFeedbackDialog: 'feedback', signOut: 'logout' }[method]
+        return replace(
+          node.body,
+          `{window.dispatchEvent(new CustomEvent('kinoweft-panel',{detail:'${target}'}))}`,
+        )
+      }
+      if (
+        method === 'registerActions' &&
+        node.body.getText(ast).includes('this.commandActions.set(r.id,a)')
+      ) {
+        const body = node.body.getText(ast)
+        return replace(
+          node.body,
+          body.replace(
+            'of e){let i=o.get(r.id)',
+            `of e){
+          if(['design-login','remote-control-at-startup','remote-control-off'].includes(r.id)||['/design-login','/remote-control'].includes(r.label))continue;
+          const panel=({"account-usage":"account","hooks-config":"hooks","mcp-config":"mcp","plugins":"plugins","sandbox-settings":"sandbox","browse-slash-commands":"commands","output-style":"style","login":"login","login-alias":"login","logout":"logout","logout-alias":"logout"})[r.id];
+          if(typeof panel==='string')a=()=>window.dispatchEvent(new CustomEvent('kinoweft-panel',{detail:panel}));
+          let i=o.get(r.id)`,
+          ),
+        )
+      }
+    }
     // Session policy is enforced by the host. Do not offer edits to unrelated settings files.
     if (ts.isVariableDeclaration(node) && node.initializer?.getText(ast) === 'n!==null&&!n.managedOnly&&!x')
       return replace(node.initializer, 'n!==null&&!n.readOnly&&!n.managedOnly&&!x')
@@ -95,15 +149,10 @@ export function brand(dir) {
     if (ts.isStringLiteralLike(node) || ts.isTemplateLiteralToken(node)) {
       const raw = node.getText(ast)
       // Exclude protocol messages, instructions, account identities and third-party product names.
-      if (
-        (node.pos >= 637000 && node.pos <= 736000) ||
-        (node.pos >= 1458000 && node.pos < 1462000) ||
-        /claude\.ai|Claude (?:Project|Design|Desktop|in Chrome|subscription|account|extension)|Claude\\u00a0in|Claude-in-chrome|Anthropic|ANTHROPIC|marketplace|Process Wrapper/.test(
-          raw,
-        )
-      )
-        return
+      if ((node.pos >= 637000 && node.pos <= 736000) || (node.pos >= 1458000 && node.pos < 1462000)) return
       const text = raw
+        .replace('Edit CLAUDE.md files', '编辑工作区指令文件')
+        .replace('Auto-memory', '本会话附带项目记忆')
         .replace(/all edits and deletes this session/g, 'ordinary edits this session')
         .replace(
           'Edits and deletes project files without asking',
@@ -111,6 +160,8 @@ export function brand(dir) {
         )
         .replace(/\bClaude(?: |\\u00a0)Code\b/g, 'KinoWeft')
         .replace(/\bClaude\b/g, 'KinoWeft')
+        .replace(/\bAnthropic\b/g, 'KinoWeft')
+        .replace(/claude\.ai/gi, 'kino-weft.local')
       if (raw !== text) replace(node, text)
     }
     ts.forEachChild(node, visit)
@@ -119,6 +170,10 @@ export function brand(dir) {
   assert.equal(edits.filter((e) => e.text === `[${layers}]`).length, 2)
   assert.equal(edits.filter((e) => e.text.includes('kinoweft-file-choice')).length, 1)
   assert.equal(edits.filter((e) => e.text.includes('kinoweft-revoke-read')).length, 1)
+  assert.ok(edits.some((e) => e.text.startsWith('case "design-login"')))
+  assert.ok(
+    edits.some((e) => e.text.includes('remote-control-at-startup') && e.text.includes('kinoweft-panel')),
+  )
   let out = '',
     last = 0
   for (const e of edits) {

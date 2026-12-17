@@ -4,7 +4,7 @@ import {check,required,type Data,type Call,type Mode,type Edit,type Tool,type Jo
 import {reviewEdit, diffText,type Approve} from './files.ts'
 import {Jobs,parseCommand,showCommand} from './processes.ts'
 import type {History} from './history.ts'
-export type Environment={acceptEdits?:()=>boolean;transport?:import('./protocol.ts').Transport;modelKey?:string;hooks?:Hook[];agents?:string[];delegate?:(a:Data)=>Promise<string>;children?:()=>Job[];stopTask?:(id:string)=>boolean;tasks?:(items:Todo[])=>void;currentTasks?:()=>Todo[];root:string;history:History;jobs:Jobs;session:string;turn:string;mode:Mode;signal:AbortSignal;approve:Approve;guard:(file?:string)=>void;notify:()=>void;readApproved:()=>boolean;editor:(kind:string,path?:string)=>string;skills:string[];configured:string[]}
+export type Environment={blockCommands?:boolean;acceptEdits?:()=>boolean;transport?:import('./protocol.ts').Transport;modelKey?:string;hooks?:Hook[];agents?:string[];delegate?:(a:Data)=>Promise<string>;children?:()=>Job[];stopTask?:(id:string)=>boolean;tasks?:(items:Todo[])=>void;currentTasks?:()=>Todo[];root:string;history:History;jobs:Jobs;session:string;turn:string;mode:Mode;signal:AbortSignal;approve:Approve;guard:(file?:string)=>void;notify:()=>void;readApproved:()=>boolean;editor:(kind:string,path?:string)=>string;skills:string[];configured:string[]}
 const schemas:Record<string,[string,string[]]>={
   read_file:['Read text from a workspace file. Optional 1-based start and end lines.',['path','start?','end?']],
   list_files:['List workspace files and folders. Use . for the workspace root.',['path']],
@@ -31,7 +31,7 @@ const schemas:Record<string,[string,string[]]>={
 const reads=new Set(['read_file','list_files','search','glob','read_notebook','open_tabs','terminal_output','diagnostics','skill','ask_user','update_tasks','delegate','task_output','task_stop'])
 export function tools(mode:Mode,skills:string[],configured:string[],env?:Environment):Tool[]{
   if(mode==='ask')return []
-  return Object.entries(schemas).filter(([name])=>(mode!=='plan'||reads.has(name))&&(name!=='delegate'||!!env?.agents?.length&&!!env.delegate)&&(name!=='update_tasks'||!!env?.tasks)&&(name!=='skill'||skills.length)&&(!['mcp','plugin'].includes(name)||configured.some(s=>s.startsWith(name+':')))).map(([name,[description,keys]])=>{
+  return Object.entries(schemas).filter(([name])=>(!env?.blockCommands||!['mcp','plugin','run_command','delegate'].includes(name))&&(mode!=='plan'||reads.has(name))&&(name!=='delegate'||!!env?.agents?.length&&!!env.delegate)&&(name!=='update_tasks'||!!env?.tasks)&&(name!=='skill'||skills.length)&&(!['mcp','plugin'].includes(name)||configured.some(s=>s.startsWith(name+':')))).map(([name,[description,keys]])=>{
     const properties:Data={};for(const k of keys){const key=k.replace('?','');properties[key]=key==='items'?{type:'array',items:{type:'object',properties:{content:{type:'string'},status:{type:'string',enum:['pending','in_progress','completed']}},required:['content','status'],additionalProperties:false}}:['args','choices'].includes(key)?{type:'array',items:{type:'string'}}:key==='input'?{type:'object'}:['background','regex','ignore_case','replace_all','multi_select'].includes(key)?{type:'boolean'}:['start','end','index'].includes(key)?{type:'integer',minimum:1}:{type:'string'}}
     return {name,description,parameters:{type:'object',properties,required:keys.filter(k=>!k.endsWith('?')),additionalProperties:false}}
   })

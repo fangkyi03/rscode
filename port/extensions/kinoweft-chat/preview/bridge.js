@@ -1,3 +1,4 @@
+import { panels } from './panels.tsx'
 // Local integration with the installed Webview. The panel only exchanges messages with the extension host.
 ;(() => {
   const native = window.acquireVsCodeApi(),
@@ -60,6 +61,57 @@
   const action = (type, extra = {}) => native.postMessage({ type, session: state?.session.id, ...extra })
   const call = (type, extra = {}, requestId = uid()) =>
     emit({ type: 'request', channelId: channel, requestId, request: { type, ...extra } })
+  const ui = panels(action, (text) => call('insert_at_mention', { text }))
+  window.addEventListener('kinoweft-panel', ({ detail }) => {
+    if (state?.profile && !switching) ui.page(detail)
+  })
+  const memoryPath = 'kinoweft-project-memory'
+  let snapshot
+  function memoryDialog() {
+    const rules = state.trusted ? state.project?.rules || [] : []
+    const files = rules.map((path) => ({
+      kind: 'other',
+      path,
+      label: path,
+      description: state.rules?.includes(path) ? '本会话已启用' : '工作区指令',
+      exists: true,
+    }))
+    if (state.trusted && !rules.includes('AGENTS.md'))
+      files.push({
+        kind: 'other',
+        path: 'AGENTS.md',
+        label: 'AGENTS.md',
+        description: '创建项目指令',
+        exists: false,
+      })
+    return {
+      files,
+      folders: [],
+      auto_memory: {
+        enabled: !!state.usingMemory,
+        toggleable: !!state.trusted && !!state.memory,
+        status: state.trusted ? '先编辑并保存项目记忆' : '请先打开并信任工作区',
+      },
+      auto_dream: { shown: false },
+      memories: state.trusted
+        ? [
+            {
+              path: memoryPath,
+              name: '项目记忆',
+              description: state.memory
+                ? '仅保存在此账号的本地工作区。开启后随本会话的后续消息发送。'
+                : '点击 Edit 添加，仅保存在此账号的本地工作区。',
+              type: '本机',
+              modified_ms: null,
+            },
+          ]
+        : [],
+    }
+  }
+  function memorySnapshot() {
+    snapshot = { session: state.session.id, content: state.memory || '', version: uid() }
+    return { content: snapshot.content, version: snapshot.version, editable: true }
+  }
   const operations = new Map()
   function perform(type, data, complete) {
     const panelRequest = uid()
@@ -124,6 +176,7 @@
     platform: 'darwin',
     preferredLocation: state.isTab ? 'panel' : 'sidebar',
     initialPermissionMode: mode(),
+    focusViewEnabled: !!state.focusMode,
     useCtrlEnterToSend: state.useCtrlEnterToSend,
     attachOpenFile: state.attachOpenFile,
     attachSelection: state.attachSelection,
@@ -530,6 +583,88 @@
         return send({ config: catalog() })
       case 'get_asset_uris':
         return send({ uris: window.assets })
+      case 'side_question': {
+        const session = state.session.id
+        return perform('side', { text: r.question }, (error, response) =>
+          send(session === state.session.id ? { error, response } : { error: '会话已切换' }),
+        )
+      }
+      case 'get_memory_dialog':
+        return send({ dialog: memoryDialog() })
+      case 'read_memory_file':
+      case 'write_memory_file':
+      case 'delete_memory_file': {
+        if (switching || !state.trusted || r.row?.path !== memoryPath)
+          return send({ type: 'error', error: '请先打开并信任当前工作区' })
+        if (type === 'read_memory_file') return send(memorySnapshot())
+        if (
+          !snapshot ||
+          r.version !== snapshot.version ||
+          snapshot.session !== state.session.id ||
+          snapshot.content !== (state.memory || '')
+        )
+          return send({ type: 'error', error: '记忆已更改，请重新加载' })
+        const session = state.session.id
+        return perform(
+          'memorySave',
+          { value: type === 'delete_memory_file' ? '' : r.content, previous: snapshot.content },
+          (error) => {
+            if (error || session !== state.session.id)
+              return send({ type: 'error', error: error || '会话已切换' })
+            send(type === 'delete_memory_file' ? {} : memorySnapshot())
+          },
+        )
+      }
+      case 'set_memory_setting':
+        if (
+          r.setting !== 'autoMemoryEnabled' ||
+          !state.trusted ||
+          !state.memory ||
+          typeof r.enabled !== 'boolean'
+        )
+          return send({ error: '请先在受信任的工作区保存记忆' })
+        return perform('memoryUse', { value: r.enabled }, (error) =>
+          send(error ? { error } : { dialog: memoryDialog() }),
+        )
+      case 'open_memory_file':
+        if (!state.trusted || switching) return send({ type: 'error', error: '请先打开并信任工作区' })
+        if (r.row?.path === memoryPath) action('memoryPreview')
+        else if (r.row?.path === 'AGENTS.md' || state.project?.rules.includes(r.row?.path))
+          action('projectFile', { path: r.row.path })
+        else return send({ type: 'error', error: '未找到项目指令' })
+        return send({})
+      case 'save_opened_memory_files':
+        return send({})
+      case 'open_help':
+        ui.page('help')
+        break
+      case 'open_config':
+        action('openSettings')
+        break
+      case 'open_claude_in_terminal':
+        action('terminalChat')
+        break
+      case 'set_focus_view':
+        action('focus', { value: r.enabled })
+        break
+      case 'open_account_usage':
+        ui.page('account')
+        break
+      case 'get_output_style':
+        return send({
+          outputStyle: state.session.outputStyle || 'default',
+          availableStyles: ['default', 'concise', 'explanatory'],
+        })
+      case 'get_skills_dialog':
+        return send({
+          dialog: {
+            skills: [...(state.project?.commands || []), ...(state.project?.skills || [])].map((d) => ({
+              ...d,
+              source: 'project',
+              enabled: true,
+            })),
+          },
+        })
       case 'get_mcp_servers':
         return send({ mcpServers: [] })
       case 'engine_ui_state':
@@ -603,13 +738,22 @@
           action('effort', { model: state.session.model, effort: r.settings.effortLevel })
         break
       case 'set_thinking_level':
-        action('effort', { model: state.session.model, effort: r.thinkingLevel })
+        {
+          const levels = state.models.find((v) => v.id === model())?.efforts || []
+          const effort =
+            r.thinkingLevel === 'default_on'
+              ? levels.find((v) => v === 'medium') || levels.find((v) => v !== 'none')
+              : 'none'
+          if (!levels.includes(effort)) return send({ error: '当前模型不支持该思考设置' })
+          action('effort', { model: state.session.model, effort })
+        }
         break
       case 'webview_focused':
         action('focused', { value: true })
         break
+      case 'sign_out':
       case 'logout':
-        action('logout')
+        ui.page('logout')
         break
       case 'open_file':
         if (r.filePath) action('openWorkspaceFile', { path: r.filePath })
@@ -639,8 +783,11 @@
         action('changes')
         break
       case 'export_conversation':
-        action('export')
-        break
+        return perform('exportText', {}, (error, result) =>
+          send(error ? { error } : { text: result, defaultFilename: 'KinoWeft.md', saveAvailable: true }),
+        )
+      case 'open_export_document':
+        return perform('export', {}, (error) => send({ error }))
       case 'get_session_request': {
         const item = history.find((x) => x.id === r.sessionId)
         if (!item) return send({ type: 'error', error: '未找到会话' })
@@ -673,7 +820,28 @@
           { skipped: false },
         )
       case 'get_status':
-        return send({ status: state.phase })
+        return send({
+          sections: [
+            {
+              title: 'KinoWeft',
+              rows: [
+                { label: '账号', value: state.profile.user.email || '已登录' },
+                { label: '模型', value: state.models.find((v) => v.id === model())?.name || model() },
+                { label: '会话', value: state.session.title || '新会话' },
+                { label: '状态', value: state.phase },
+              ],
+            },
+            {
+              title: '工作区',
+              rows: [
+                { label: '目录', value: state.workspaceRoot || state.workspace || '未打开' },
+                { label: '信任', value: state.trusted ? '已信任' : '未信任' },
+                { label: 'CLI', value: state.cliReady ? '已就绪' : '不可用' },
+                { label: '外部工具', value: state.toolNames.join('、') || '未配置' },
+              ],
+            },
+          ],
+        })
       case 'open_markdown_preview':
         if (pending?.kind === 'plan' && r.content === pending.detail)
           action('planDocument', { id: pending.id })
@@ -724,16 +892,13 @@
         location.reload()
         return
       }
+      if (state.auth?.stage === 'restoring' && !loaded) return
+      if (!state.profile && !loaded) document.getElementById('root').replaceChildren()
+      ui.update(state)
+      if (!state.profile) return
       if (switching?.target && state.session.id !== switching.target) return
       if (!loaded) {
-        if (state.auth?.stage === 'restoring' || state.loading) return
-        if (!state.profile) {
-          const btn = document.createElement('button')
-          btn.textContent = state.authBusy ? '等待 Google 授权…' : '使用 Google 登录 KinoWeft'
-          btn.onclick = () => action(state.authBusy ? 'reopenLogin' : 'login')
-          document.querySelector('#root').replaceChildren(btn)
-          return
-        }
+        if (state.loading) return
         load()
         return
       }
@@ -747,7 +912,7 @@
       const complete = operations.get(m.request)
       if (!complete) return
       operations.delete(m.request)
-      complete(m.error)
+      complete(m.error, m.result)
     } else if (m.type === 'refreshHistory' && loaded) {
       call('session_store_changed')
       call('session_groups_changed')
@@ -763,6 +928,10 @@
       groups = m.groups || []
       for (const ready of waiters) ready()
     } else if (m.type === 'snippet' || m.type === 'draft') call('insert_at_mention', { text: m.text })
+    else if (m.type === 'screen' && ['login', 'logout', 'account'].includes(m.name))
+      ui.page(state.profile ? m.name : 'login')
+    else if (m.type === 'screen' && m.name === 'settings') action('openSettings')
+    else if (m.type === 'notify' && ui.active()) ui.notify(m.text)
     else if (m.type === 'notify' && channel) {
       io(reply({ text: m.text }))
       if (pending?.answered) {

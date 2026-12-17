@@ -1,3 +1,31 @@
+/* KinoWeft uses a blue-violet accent throughout the migrated interface. */
+html {
+  --app-claude-orange: #7885ff;
+  --app-claude-clay-button-orange: #5968e8;
+  --app-claude-ivory: #f4f6ff;
+  --app-accent-color: #7885ff;
+  --app-plan-mode-color: #b996ff;
+  --app-button-background: #5968e8;
+  --app-button-hover-background: #6b79f2;
+  --app-button-foreground: #ffffff;
+  --app-input-active-border: #7885ff;
+  --app-spinner-foreground: #a78bfa;
+}
+
+body.vscode-light,
+[data-theme='light'] {
+  --app-claude-orange: #5968e8;
+  --app-claude-clay-button-orange: #4b59d0;
+  --app-claude-ivory: #18204d;
+  --app-accent-color: #5968e8;
+  --app-plan-mode-color: #7051c9;
+  --app-button-background: #5968e8;
+  --app-button-hover-background: #4b59d0;
+  --app-button-foreground: #ffffff;
+  --app-input-active-border: #5968e8;
+  --app-spinner-foreground: #7051c9;
+}
+
 /* Keep the label and the selected model together only when both fit. */
 [role='option']:has(> [class^='modelIndicator_']) {
   flex-wrap: wrap;
@@ -24,4 +52,77 @@
 }
 [role='option'] > [class^='modelContent_'] + [class^='checkIcon_'] {
   flex-shrink: 0;
+}
+
+.kw-panel {
+  --bg: var(--vscode-quickInput-background, #202124);
+  --accent: var(--vscode-textLink-foreground, #a7acff);
+  background: var(--bg);
+  color: var(--vscode-foreground, #ededed);
+  width: min(430px, calc(100vw - 24px));
+  max-height: calc(100vh - 32px);
+  box-sizing: border-box;
+  margin: auto;
+  border: 1px solid var(--vscode-widget-border, #80808055);
+  padding: 16px;
+  border-radius: 10px;
+  box-shadow: 0 10px 32px #0003;
+  font: inherit;
+  overflow-wrap: anywhere;
+}
+.kw-panel::backdrop { background: #0006 }
+.kw-panel[open], .kw-panel section { display: flex; flex-direction: column; gap: 10px }
+.kw-panel header, .kw-panel .balances { display: flex; justify-content: space-between; align-items: center }
+.kw-panel .balances span { display: grid; gap: 4px }
+.kw-panel .balances strong { font-size: 18px }
+.kw-panel h2, .kw-panel h3, .kw-panel p { font-size: inherit; line-height: 1.5; margin: 0 }
+.kw-panel small, .kw-panel p { color: var(--vscode-descriptionForeground, #bbbbc1) }
+.kw-panel button, .kw-panel input { font: inherit; border: 1px solid #8884; border-radius: 5px; background: transparent; color: inherit; padding: 8px; cursor: pointer; display: flex; align-items: center; justify-content:center; gap: 8px; text-align: left }
+.kw-panel button:hover, .kw-panel button[aria-pressed=true] { background: #8882 }
+.kw-panel button:disabled { opacity: .6; cursor: default }
+.kw-panel button.primary { background: var(--vscode-button-background, #545abb); color: var(--vscode-button-foreground, white) }
+.kw-panel button.kw-close { border: none; font-size: 18px; padding: 0 5px }
+.kw-panel svg:not(.skyline) { width: 16px; height: 16px; flex-shrink: 0 }
+.kw-panel .skyline { width: 100%; max-height: 22vh; color: var(--accent) }
+.kw-panel .auth-code input { width: 100%; box-sizing: border-box; margin-top: 5px }
+.kw-panel [role=alert] { color: var(--vscode-errorForeground, #ff9f88) }
+
+/* Keep the migrated controls on the KinoWeft palette even where the pinned
+   Webview contains literal warm fills instead of theme variables. */
+.kw-panel button.primary,
+[class^='primaryButton_'],
+[class^='fullWidthButton_'][class*='primary_'],
+[class^='sendButton_'],
+[class^='showMeButton_'] {
+  background: var(--app-button-background) !important;
+  border-color: var(--app-button-background) !important;
+  color: var(--app-button-foreground) !important;
+}
+[class^='sendIcon_'],
+[class^='stopIcon_'] {
+  color: var(--app-button-foreground) !important;
+}
+[class^='toggle_'] [class^='fill_'],
+[class^='toggle_'] [class^='thumb_'] {
+  background: var(--app-accent-color) !important;
+}
+[class^='checkbox_'] {
+  background-color: color-mix(in srgb, var(--app-claude-orange) 10%, transparent) !important;
+}
+[class^='checkbox_'][class*='Checked_'] {
+  background-color: color-mix(in srgb, var(--app-claude-orange) 18%, transparent) !important;
+}
+
+/* Replace fixed warm accent fills left in the pinned stylesheet. */
+[class^='checkbox_'] {
+  border-color: var(--app-claude-orange) !important;
+  background: color-mix(in srgb, var(--app-claude-orange) 10%, transparent) !important;
+}
+[class^='checkbox_']:hover,
+[class*='checkboxChecked_'] {
+  background: color-mix(in srgb, var(--app-claude-orange) 18%, transparent) !important;
+}
+[class^='suggestionBullet_'] {
+  border-color: var(--app-claude-orange) !important;
+  background: var(--app-claude-orange) !important;
 }

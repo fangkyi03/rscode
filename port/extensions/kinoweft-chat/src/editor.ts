@@ -4,7 +4,7 @@ import * as vscode from 'vscode'
 import {randomUUID} from 'node:crypto'
 import * as path from 'node:path'
 import * as fs from 'node:fs/promises'
-import {failureDetails,problemDetails,relevantProblems} from './fixes.ts'
+import {cellDetails,failureDetails,problemDetails,relevantProblems} from './fixes.ts'
 import {check,isData,type Attachment,type Chip,type Edit} from './types.ts'
 import {excluded,fileAttachment,relative,safePath,list} from './files.ts'
 import {discoverProject} from './project.ts'
@@ -45,6 +45,43 @@ export class Editor implements vscode.Disposable,vscode.TextDocumentContentProvi
     this.guard();const e=vscode.window.activeTextEditor;check(e,'请先打开工作区中的文本文件')
     if(selection&&!e.selection.isEmpty){const selected=this.automatic(true);check(selected,'无法附加该选区');return selected}
     const rel=this.relative(e.document.uri);check(rel,'该文件位于工作区外或属于敏感文件');return this.attach(rel,signal)
+  }
+  async notebookCell(value:unknown){
+    this.guard()
+    const editor=vscode.window.activeNotebookEditor
+    const cell=vscode.workspace.notebookDocuments.flatMap(doc=>doc.getCells()).find(item=>item===value)??editor?.notebook.getCells(editor.selection)[0]
+    check(cell,'请选择一个笔记本单元格')
+    const file=this.relative(cell.notebook.uri);check(file,'无法引用工作区外或敏感文件中的单元格')
+    await safePath(this.root,file);this.guard()
+    check(!cell.notebook.isClosed&&cell.index>=0,'该单元格已关闭')
+    const source=cell.document.getText();check(source.length<=100000,'单元格过大，请缩小到 10 万字符以内')
+    const {body,error}=cellDetails(file,cell.index,source,cell.outputs,cell.notebook.isDirty)
+    const item:Attachment={id:randomUUID(),kind:'selection',path:file,label:`${file} · 单元格 ${cell.index+1}`,body}
+    return {item,prompt:error?`请修复第 ${cell.index+1} 个单元格的错误。`:''}
+  }
+  async mergeConflicts(values:unknown[]){
+    this.guard()
+    const uris=values.flatMap(value=>{
+      if(value instanceof vscode.Uri)return [value]
+      if(isData(value)&&value.id==='merge'&&Array.isArray(value.resourceStates))return value.resourceStates.flatMap(s=>isData(s)&&s.resourceUri instanceof vscode.Uri?[s.resourceUri]:[])
+      return []
+    })
+    const open=new Set(vscode.window.tabGroups.all.flatMap(g=>g.tabs).flatMap(t=>{
+      const input=t.input
+      return isData(input)&&'input1' in input&&'input2' in input&&input.result instanceof vscode.Uri?[input.result.toString()]:[]
+    }))
+    const files=new Set<string>();let skipped=0
+    for(const uri of uris){
+      check(!open.has(uri.toString()),'请先完成或关闭已打开的合并编辑器')
+      const file=this.relative(uri)
+      if(!file){skipped++;continue}
+      try{await safePath(this.root,file)}catch{skipped++;continue}
+      this.guard(file);files.add(file)
+    }
+    check(files.size,'请选择当前工作区内存在合并冲突的文件')
+    const paths=[...files];const item:Attachment={id:randomUUID(),kind:'path',label:paths.length===1?paths[0]:`合并冲突 · ${paths.length} 个文件`,body:JSON.stringify(paths)}
+    check(item.body.length<=100000,'冲突文件列表过长，请分批选择')
+    return {item,skipped}
   }
   problem(uri:vscode.Uri,range:vscode.Range):Attachment{
     const file=this.relative(uri);check(file,'请先信任工作区并选择工作区内的文件')

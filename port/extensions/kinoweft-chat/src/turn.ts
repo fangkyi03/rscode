@@ -88,7 +88,7 @@ export function prepare(o:TurnOptions){
   check(!isAgent||env,'请先打开受信任的本机工作区');check(!isAgent||model.tools,'请切换到支持工具的模型以操作工作区')
   const schemas=env&&model.tools?tools(p.mode,env.skills,env.configured,env):[]
   check(!schemas.length||env?.jobs.available(),'未找到本地 KinoWeft CLI，请安装对应平台的扩展后再使用工具')
-  const sys=system(p.mode,schemas.length?env:undefined)
+  const sys=system(p.mode,schemas.length?env:undefined)+(o.session.outputStyle==='concise'?'\nKeep answers concise. Lead with the conclusion and essential steps.':o.session.outputStyle==='explanatory'?'\nExplain your design decisions, tradeoffs and how to verify them.':'')
   const turn=env?.turn??randomUUID(),base={turn,mode:p.mode,effort:p.effort,model:modelKey(model),modelName:model.name}
   const user:Entry={...base,id:randomUUID(),message:inputMessage(p,model),prompt:p.text.trim(),labels:p.retry?.labels??p.attachments.map(a=>a.label),time:Date.now()}
   const first=fit([...s.entries,user],model,sys,schemas)

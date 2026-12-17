@@ -62,7 +62,7 @@ export async function buildPreview() {
     verify(dist)
     brand(dist)
     appendFileSync(join(dist, 'index.css'), '\n' + readFileSync('preview/overrides.css', 'utf8'))
-    cpSync('preview/bridge.js', join(dist, 'bridge.js'))
+    await build({entryPoints:['preview/bridge.js'],bundle:true,platform:'browser',format:'iife',jsx:'automatic',jsxImportSource:'preact',target:'es2022',outfile:join(dist,'bridge.js')})
     await build({
       entryPoints: ['src/extension.ts'],
       bundle: true,

@@ -4,5 +4,5 @@
     "strict":true, "noEmit":true, "skipLibCheck":true, "allowImportingTsExtensions":true,
     "noUnusedLocals":true, "noUnusedParameters":true, "types":["node","vscode"], "jsx":"react-jsx", "jsxImportSource":"preact"
   },
-  "include":["src/**/*.ts","webview/**/*.tsx","webview/**/*.ts"]
+  "include":["preview/*.tsx","src/**/*.ts","webview/**/*.tsx","webview/**/*.ts"]
 }
