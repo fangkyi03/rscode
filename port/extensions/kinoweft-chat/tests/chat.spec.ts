@@ -192,7 +192,10 @@ test('editor-side hunk decisions and manual edits refresh approval controls, eve
 test('welcome is a dedicated login screen with automatic and manual authorization',async({page})=>{
  await page.setViewportSize({width:270,height:600});await setup(page);const guest={profile:undefined,models:[]}
  await state(page,{...guest,auth:{stage:'restoring'}});await expect(page.getByText('正在恢复登录…')).toBeVisible();await expect(page.getByLabel('聊天输入框')).toHaveCount(0)
- await state(page,{...guest,auth:{stage:'signedOut'}});await page.getByRole('button',{name:'使用 Google 登录'}).click();expect(await actions(page,'login')).toHaveLength(1)
+ await state(page,{...guest,auth:{stage:'signedOut'}})
+ await expect(page.locator('.login-screen button')).toHaveCount(1)
+ await expect(page.locator('.login-screen')).not.toContainText(/恢复已有登录|选择登录方式|本机 CLI/)
+ await page.getByRole('button',{name:'使用 Google 登录'}).click();expect(await actions(page,'login')).toHaveLength(1)
  const waiting={stage:'waiting' as const,attempt:'a',opened:false,canCopy:true}
  await state(page,{...guest,auth:waiting});await expect(page.getByText('未能打开浏览器')).toBeVisible();await page.getByRole('button',{name:'复制登录链接'}).click();expect((await actions(page,'copyLogin')).at(-1)).toMatchObject({attempt:'a'});await page.getByRole('button',{name:'重新打开浏览器'}).click();expect((await actions(page,'reopenLogin')).length).toBe(1)
  const field=page.getByLabel('一次性授权码');await field.fill('error');await expect(page.getByRole('button',{name:'继续'})).toBeDisabled();const code='u'.repeat(43);await field.fill(code);await field.press('Enter');expect((await actions(page,'completeLogin')).at(-1)).toMatchObject({attempt:'a',code});expect(await page.evaluate(()=>JSON.stringify((window as any).saved))).not.toContain(code)

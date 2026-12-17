@@ -569,7 +569,7 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
     if(m.type==='focused'){f.focused=!!m.value;if(f.focused)this.markRead(f);return}
     const r=f.run,s=r.session,id=typeof m.id==='string'?m.id:'',item=()=>{const e=s.entries.find(e=>e.id===id);check(e,'消息不存在');return e}
     check(f.ready&&m.session===s.id,'会话已切换，请重试')
-    if(!this.profile||this.auth.stage!=='signedIn')check(['screen','login','restoreLogin','copyLogin','reopenLogin','completeLogin','cancelLogin'].includes(m.type),'请先完成登录')
+    if(!this.profile||this.auth.stage!=='signedIn')check(['screen','login','copyLogin','reopenLogin','completeLogin','cancelLogin'].includes(m.type),'请先完成登录')
     switch(m.type){
       case 'screen':f.showingHistory=m.name==='history';break
       case 'new':this.show(f,this.create(newSession(s.model,setting<Mode>('defaultMode','agent'))));break
@@ -829,7 +829,6 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
       case 'removeComment':r.removeComment(id,required(m.comment));break
       case 'toolsConfig':await this.bridge.config();break
       case 'login':await this.signIn(f);break
-      case 'restoreLogin':this.canSwitch();await this.changeScope(false);break
       case 'cancelLogin':case 'copyLogin':case 'reopenLogin':case 'completeLogin':{
         const handle=this.handleLogin
         check(handle&&this.login&&!this.login.signal.aborted&&this.auth.stage==='waiting'&&m.attempt===this.auth.attempt,'授权请求已过期，请重新登录')

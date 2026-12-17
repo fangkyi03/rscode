@@ -1,5 +1,5 @@
 import {Skyline} from './skyline.tsx'
-import {ArrowUpRight,CheckCheck,Clock3,Copy,ExternalLink,LoaderCircle,LogOut,RefreshCw,UserRound,UserRoundPlus} from 'lucide-preact'
+import {ArrowUpRight,CheckCheck,Clock3,Copy,ExternalLink,LoaderCircle,LogOut,UserRound,UserRoundPlus} from 'lucide-preact'
 import {useState} from 'preact/hooks'
 import type {PublicState} from '../src/types.ts'
 
@@ -21,12 +21,12 @@ export function SignIn({s,send,page}:Props){
     <button class="subtle" onClick={()=>send('cancelLogin',{attempt})}>取消登录</button>
   </>:<>
     <p class="login-intro">{s.profile?`${s.profile.user.email?'当前账号为 '+s.profile.user.email+'。':''}切换后，IDE 和终端将共用新账号。`:'使用 KinoWeft 账号登录，即可在编辑器和终端中继续对话。'}</p>
-    <h2>{s.profile?'切换账号':auth.stage==='expired'?'重新登录':'选择登录方式'}</h2>
+    {s.profile?<h2>切换账号</h2>:auth.stage==='expired'&&<h2>重新登录</h2>}
     {auth.error&&<div class="warning" role="alert">{auth.error}</div>}
     <button class="primary" disabled={s.cliReady===false} onClick={()=>send('login')}>{local?'登录 KinoWeft':'使用 Google 登录'}</button>
     <small>在浏览器中授权，完成后自动返回编辑器。</small>
     {s.cliReady===false&&<div class="warning" role="alert">此平台缺少 KinoWeft CLI，请重新安装对应的扩展包。</div>}
-    {s.profile?<button class="subtle" onClick={()=>page()}>取消切换</button>:<><button class="subtle" onClick={()=>send('restoreLogin')}><RefreshCw/>恢复已有登录</button><small>已在本机 CLI 登录时，使用同一个账号。</small></>}
+    {s.profile&&<button class="subtle" onClick={()=>page()}>取消切换</button>}
   </>}
  </section></main>
 }

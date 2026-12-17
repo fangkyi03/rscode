@@ -43,11 +43,14 @@ export function panels(send: Send, insert: (name: string) => void) {
     dialog.scrollTop = 0
     dialog.querySelector<HTMLElement>('.primary,button:not(.kw-close)')?.focus()
   }
-  dialog.addEventListener('cancel', (e) => {
+  const dismiss = (e: Event) => {
     e.preventDefault()
+    e.stopPropagation()
     if (state.profile && !state.authBusy) page()
-  })
+  }
+  dialog.addEventListener('cancel', dismiss)
   dialog.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !e.isComposing) return dismiss(e)
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       if ((e.target as Element).matches('textarea,input,select')) return
       const choices = [...dialog.querySelectorAll<HTMLButtonElement>('button:not(.kw-close):enabled')]
