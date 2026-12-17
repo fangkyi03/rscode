@@ -91,6 +91,11 @@ export function brand(dir) {
       )
         return
       const text = raw
+        .replace(/all edits and deletes this session/g, 'ordinary edits this session')
+        .replace(
+          'Edits and deletes project files without asking',
+          'Allows ordinary edits. Deletions and protected files still require approval',
+        )
         .replace(/\bClaude(?: |\\u00a0)Code\b/g, 'KinoWeft')
         .replace(/\bClaude\b/g, 'KinoWeft')
       if (raw !== text) replace(node, text)

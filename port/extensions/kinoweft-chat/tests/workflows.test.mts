@@ -178,3 +178,16 @@ test('accepting a plan with edits enabled only changes permissions at execution'
  assert.equal(session.mode,'edits');assert.equal(requests.length,2)
  assert.ok(requests[1].tools.some(tool=>tool.name==='edit_file'))
 })
+
+test('clarification waits for explicit answers, normalizes choices and resumes the same model with one tool result',async t=>{
+ let step=0
+ const {run,requests}=setup(t,async()=>step++?result():{...result(''),calls:[{id:'ask',name:'ask_user',arguments:{question:'支持的语言？',choices:[' 中文 ','英文','中文',false,'  '],multi_select:true}}]})
+ const task=run.submit(prompt('实现多语言'))
+ await until(()=>!!run.pending)
+ const schema=requests[0].tools.find(item=>item.name==='ask_user')!.parameters
+ assert.deepEqual((schema.properties as Record<string,unknown>).multi_select,{type:'boolean'})
+ assert.equal(run.pending?.multiSelect,true);assert.deepEqual(run.pending?.choices,['中文','英文'])
+ assert.equal(requests.length,1);const id=run.pending!.id
+ run.choose(id,{approved:true,note:'中文, 英文, 日语'});assert.throws(()=>run.choose(id,{approved:true,note:'重复'}),/已结束/)
+ await task;assert.equal(requests.length,2);assert.equal(requests[1].messages.at(-1)?.role,'tool');assert.equal(requests[1].messages.at(-1)?.content,'中文, 英文, 日语')
+})

@@ -219,6 +219,8 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
   }
   review(r:Conversation,request:Approval|PlanReview){
     if(![...this.frames].some(f=>f.run===r&&!f.gone&&(!f.panel||f.panel.visible)))return
+    // The local Edit/Write card asks to open its own diff when it becomes visible.
+    if(KINOWEFT_LOCAL_PREVIEW&&'kind' in request&&request.kind==='edit'&&request.path&&request.diff)return
     const open='kind' in request?request.proposal&&this.bridge.proposed(r):this.bridge.openPlan(r.session.id,request.id,r.session.entries.at(-1)!.message.content)
     void open?.catch(e=>{if(this.active.get(r.session.id)===r&&(r.pending?.id===request.id||r.session.plan?.id===request.id)){r.notice='编辑器预览未打开，可在聊天中审阅。'+err(e);r.notify()}})
   }

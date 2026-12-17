@@ -175,12 +175,7 @@
     })
     sync()
     // The Webview enters busy state on init, including when only replaying saved messages.
-    if (
-      state.phase === 'idle' &&
-      !state.error &&
-      !pending &&
-      !deferred.some((m) => m.type === 'io_message')
-    )
+    if (state.phase === 'idle' && !state.error && !pending && !deferred.some((m) => m.type === 'io_message'))
       result('', 0)
     for (const message of deferred) web(message)
   }
@@ -256,6 +251,33 @@
     } else if (started && state.phase === 'idle' && !pending) result()
     lastError = state.error || ''
   }
+  // Only send the already visible patch to the card. The host retains the actual
+  // file and the editable draft, so a Webview response can never supply file bytes.
+  function editCard(request) {
+    const patch = request.diff || ''
+    const creating = /^--- \/dev\/null(?:\t|$)/m.test(patch)
+    const before = [],
+      after = []
+    let index = -1
+    const selected = request.selected && new Set(request.selected)
+    for (const line of patch.split('\n')) {
+      if (line.startsWith('@@ -')) {
+        index++
+        if (before.length && (!selected || selected.has(index))) {
+          before.push('…')
+          after.push('…')
+        }
+        continue
+      }
+      if (index < 0 || (selected && !selected.has(index))) continue
+      if (line.startsWith(' ') || line.startsWith('-')) before.push(line.slice(1))
+      if (line.startsWith(' ') || line.startsWith('+')) after.push(line.slice(1))
+    }
+    const file_path = request.path
+    return creating
+      ? ['Write', { file_path, content: after.join('\n') }]
+      : ['Edit', { file_path, old_string: before.join('\n'), new_string: after.join('\n') }]
+  }
   function syncApproval() {
     const plan = state.phase === 'idle' && state.plan && state.rows.find((row) => row.id === state.plan.id)
     const next = state.pending || (plan && { kind: 'plan', id: plan.id, detail: plan.text })
@@ -266,12 +288,27 @@
     }
     if (!next || pending) return
     pending = { ...next, requestId: uid() }
+    const suggestions = []
     let toolName = next.title
     let inputs = { detail: next.detail, ...(next.diff ? { diff: next.diff } : {}) }
     if (next.kind === 'question') {
       toolName = 'AskUserQuestion'
       const options = (next.choices || []).map((label) => ({ label, description: '' }))
-      inputs = { questions: [{ header: '选择', question: next.title, options, multiSelect: false }] }
+      const multiSelect = next.multiSelect === true
+      inputs = {
+        questions: [
+          {
+            header: multiSelect ? '多选' : options.length ? '选择' : '回答',
+            question: next.title,
+            options,
+            multiSelect,
+          },
+        ],
+      }
+    } else if (next.kind === 'edit' && next.path && next.diff) {
+      ;[toolName, inputs] = editCard(next)
+      if (next.canAcceptEdits)
+        suggestions.push({ type: 'setMode', mode: 'acceptEdits', destination: 'session' })
     } else if (next.kind === 'plan') {
       toolName = 'ExitPlanMode'
       inputs = { plan: next.detail }
@@ -287,8 +324,8 @@
         toolName,
         inputs,
         toolUseId: next.id,
-        suggestions: [],
-        suppressAlwaysAllowRule: true,
+        suggestions,
+        suppressAlwaysAllowRule: !suggestions.length,
       },
       pending.requestId,
     )
@@ -348,8 +385,8 @@
       m.response?.type === 'tool_permission_response'
     ) {
       const decision = m.response.result
-      pending.answered = true
       const allowed = decision?.behavior === 'allow'
+      pending.answered = true
       if (pending.kind === 'plan') {
         const note = decision?.typedFeedback || ''
         const editMode = allowed && pending.acceptEdits === true
@@ -363,9 +400,18 @@
       }
       const question = pending.kind === 'question'
       const answer = decision?.updatedInput?.answers?.[pending.title]
+      const acceptEdits =
+        allowed &&
+        pending.kind === 'edit' &&
+        pending.canAcceptEdits &&
+        decision?.updatedPermissions?.some(
+          (p) => p.type === 'setMode' && p.mode === 'acceptEdits' && p.destination === 'session',
+        )
       action('decide', {
         id: pending.id,
         revision: pending.revision,
+        ...(acceptEdits ? { acceptEdits: true } : {}),
+        ...(allowed && pending.kind === 'edit' && pending.selected ? { selected: pending.selected } : {}),
         approved: allowed && (!question || (typeof answer === 'string' && !!answer.trim())),
         note: question ? answer : decision?.typedFeedback || decision?.message,
       })
@@ -467,6 +513,27 @@
       case 'open_file':
         if (r.filePath) action('openWorkspaceFile', { path: r.filePath })
         break
+      case 'open_diff':
+        if (
+          switching ||
+          r.channelId !== channel ||
+          pending?.kind !== 'edit' ||
+          r.newFilePath !== pending.path ||
+          r.originalFilePath !== pending.path
+        )
+          return send({ newEdits: [] })
+        // This request resolves *on approval* in the installed UI. Returning any
+        // edits here would approve the proposal as soon as it becomes visible.
+        // The card cancels the request when its permission dialog is resolved.
+        if (!pending.answered && !pending.revision && !pending.diffOpened) {
+          pending.diffOpened = true
+          action('preview', { id: pending.id })
+        }
+        return
+      case 'accept_diff':
+        // There is no Webview-owned editor. Fall back to a permission response
+        // bound to the current request ID, never a path-only approval.
+        return send({ found: false })
       case 'open_session_changes':
         action('changes')
         break

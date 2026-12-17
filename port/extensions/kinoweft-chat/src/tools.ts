@@ -18,7 +18,7 @@ const schemas:Record<string,[string,string[]]>={
   update_tasks:['Replace the visible task checklist with an ordered list of content and status (pending, in_progress, completed).',['items']],
   delegate:['Assign a self-contained prompt to a named subagent with fresh context and its own approvals. Optional model ID. Use background to return immediately.',['agent','prompt','model?','background?']],
   task_stop:['Stop a running command or delegated task in this session.',['id']],
-  ask_user:['Ask the user a concise clarifying question when you cannot proceed safely.',['question','choices?']],
+  ask_user:['Ask the user a concise clarifying question when you cannot proceed safely. Provide up to 8 choices and use multi_select for multiple answers.',['question','choices?','multi_select?']],
   skill:['Read an available workspace skill by name.',['name']],
   edit_file:['Replace one unique occurrence or use replace_all for all occurrences of old_text with new_text. Read the file before editing.',['path','old_text','new_text','replace_all?']],
   write_file:['Create or replace a UTF-8 file with complete content. Prefer edit_file for existing files.',['path','content']],
@@ -32,7 +32,7 @@ const reads=new Set(['read_file','list_files','search','glob','read_notebook','o
 export function tools(mode:Mode,skills:string[],configured:string[],env?:Environment):Tool[]{
   if(mode==='ask')return []
   return Object.entries(schemas).filter(([name])=>(mode!=='plan'||reads.has(name))&&(name!=='delegate'||!!env?.agents?.length&&!!env.delegate)&&(name!=='update_tasks'||!!env?.tasks)&&(name!=='skill'||skills.length)&&(!['mcp','plugin'].includes(name)||configured.some(s=>s.startsWith(name+':')))).map(([name,[description,keys]])=>{
-    const properties:Data={};for(const k of keys){const key=k.replace('?','');properties[key]=key==='items'?{type:'array',items:{type:'object',properties:{content:{type:'string'},status:{type:'string',enum:['pending','in_progress','completed']}},required:['content','status'],additionalProperties:false}}:['args','choices'].includes(key)?{type:'array',items:{type:'string'}}:key==='input'?{type:'object'}:['background','regex','ignore_case','replace_all'].includes(key)?{type:'boolean'}:['start','end','index'].includes(key)?{type:'integer',minimum:1}:{type:'string'}}
+    const properties:Data={};for(const k of keys){const key=k.replace('?','');properties[key]=key==='items'?{type:'array',items:{type:'object',properties:{content:{type:'string'},status:{type:'string',enum:['pending','in_progress','completed']}},required:['content','status'],additionalProperties:false}}:['args','choices'].includes(key)?{type:'array',items:{type:'string'}}:key==='input'?{type:'object'}:['background','regex','ignore_case','replace_all','multi_select'].includes(key)?{type:'boolean'}:['start','end','index'].includes(key)?{type:'integer',minimum:1}:{type:'string'}}
     return {name,description,parameters:{type:'object',properties,required:keys.filter(k=>!k.endsWith('?')),additionalProperties:false}}
   })
 }
@@ -51,7 +51,10 @@ export async function invoke(c:Call,env:Environment):Promise<{result:string;diff
     if(!env.stopTask?.(taskId))env.jobs.stop(taskId,env.session);return {result:'已请求停止任务'}
   }
   if(name==='ask_user'){
-    const d=await approve({id,kind:'question',title:arg('question'),detail:'回复将发送给当前模型。',choices:Array.isArray(a.choices)?a.choices.filter(x=>typeof x==='string').slice(0,8):[]});check(d.approved&&d.note,'用户跳过了问题');return {result:d.note}
+    const choices=Array.isArray(a.choices)?[...new Set(a.choices.filter((x):x is string=>typeof x==='string'&&!!x.trim()&&x.length<=256).map(x=>x.trim()))].slice(0,8):[]
+    const multiSelect=a.multi_select===true&&choices.length>0
+    const d=await approve({id,kind:'question',title:arg('question'),detail:'回复将发送给当前模型。',choices,multiSelect})
+    check(d.approved&&d.note&&d.note.trim(),'用户跳过了问题');return {result:d.note.trim()}
   }
   if(['terminal_output','open_tabs','diagnostics'].includes(name)){
     const preview=env.editor(name,typeof a.path==='string'?a.path:undefined)

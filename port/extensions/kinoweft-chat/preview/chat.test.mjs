@@ -56,13 +56,10 @@ async function panel(t, width) {
   await page.goto('https://preview.invalid/')
   assert.deepEqual(await page.evaluate(() => sent.map((m) => m.type)), ['ready'])
   const update = (patch) =>
-    page.evaluate(
-      (state) => dispatchEvent(new MessageEvent('message', { data: { type: 'state', state } })),
-      {
-        ...initial,
-        ...patch,
-      },
-    )
+    page.evaluate((state) => dispatchEvent(new MessageEvent('message', { data: { type: 'state', state } })), {
+      ...initial,
+      ...patch,
+    })
   return { page, update }
 }
 
@@ -188,9 +185,7 @@ test('resume one workspace session once, restore its model and start another cle
   await page.getByText('Earlier answer', { exact: true }).waitFor()
   await page.getByLabel('Send message', { exact: true }).waitFor()
   assert.equal(await page.getByTitle('Switch model').innerText(), models[1].name)
-  assert.deepEqual(await page.evaluate(() => sent.filter((a) => a.type === 'load').map((a) => a.id)), [
-    'two',
-  ])
+  assert.deepEqual(await page.evaluate(() => sent.filter((a) => a.type === 'load').map((a) => a.id)), ['two'])
   await page.getByLabel('New session', { exact: true }).click()
   await page.waitForFunction(() => sent.some((a) => a.type === 'new' && a.session === 'two'))
   await update({ session: { ...initial.session, id: 'three' } })
@@ -422,9 +417,101 @@ test('read results appear in a tool row with a working workspace link instead of
   await page.getByText('All done', { exact: true }).first().waitFor()
   await page.getByText('sum.ts', { exact: false }).first().click()
   await page.waitForFunction(() => sent.some((a) => a.type === 'openWorkspaceFile'))
-  assert.equal(
-    await page.evaluate(() => sent.find((a) => a.type === 'openWorkspaceFile').path),
-    'src/sum.ts',
-  )
+  assert.equal(await page.evaluate(() => sent.find((a) => a.type === 'openWorkspaceFile').path), 'src/sum.ts')
   assert.doesNotMatch(await page.locator('body').innerText(), /rawContent/)
+})
+
+test('free-form answers go to the waiting question without sending another prompt', async (t) => {
+  const { page, update } = await requestReview(t)
+  await update({ phase: 'approval', pending: { kind: 'question', title: '项目名称？', id: 'q' } })
+  await page.getByText('Other', { exact: true }).click()
+  await page.getByLabel('Type your answer…').fill('我的项目')
+  await page.getByText('Submit answers', { exact: true }).click()
+  await page.waitForFunction(() => sent.some((a) => a.type === 'decide'))
+  assert.deepEqual(
+    await page.evaluate(() => sent.filter((a) => a.type === 'decide').map((a) => [a.id, a.approved, a.note])),
+    [['q', true, '我的项目']],
+  )
+  assert.equal(await page.evaluate(() => sent.filter((a) => a.type === 'send').length), 1)
+})
+
+const edit = {
+  kind: 'edit',
+  id: 'edit-1',
+  title: '修改 src/sum.ts',
+  path: 'src/sum.ts',
+  detail: '请核对差异',
+  diff: '--- a/src/sum.ts\n+++ b/src/sum.ts\n@@ -1 +1 @@\n-old\n+new\n@@ -22 +22 @@\n-last\n+final\n',
+  canAcceptEdits: true,
+  hunks: 2,
+}
+
+test('edit card opens the workspace diff and approves only the current selection and revision', async (t) => {
+  const { page, update } = await requestReview(t)
+  await update({ phase: 'approval', pending: edit })
+  await page.getByText('Make this edit to sum.ts?', { exact: false }).first().waitFor()
+  await page.waitForFunction(() => sent.some((a) => a.type === 'preview'))
+  assert.equal(await page.evaluate(() => sent.filter((a) => a.type === 'decide').length), 0)
+  await update({ phase: 'approval', pending: { ...edit, revision: 2, selected: [1] } })
+  await page.getByText('Yes, allow ordinary edits this session', { exact: false }).click()
+  await page.waitForFunction(() => sent.some((a) => a.type === 'decide'))
+  const actions = await page.evaluate(() => sent.filter((a) => ['preview', 'decide'].includes(a.type)))
+  assert.deepEqual(
+    actions.map((a) => [a.type, a.id]),
+    [
+      ['preview', 'edit-1'],
+      ['decide', 'edit-1'],
+    ],
+  )
+  assert.equal(actions[1].approved, true)
+  assert.equal(actions[1].revision, 2)
+  assert.deepEqual(actions[1].selected, [1])
+  assert.equal(actions[1].acceptEdits, true)
+  assert.equal(actions[1].replacement, undefined)
+})
+
+test('creating a protected file allows one decision and never broadens session permissions', async (t) => {
+  const { page, update } = await requestReview(t)
+  await update({
+    phase: 'approval',
+    pending: {
+      ...edit,
+      id: 'write',
+      path: 'package.json',
+      canAcceptEdits: false,
+      diff: '--- /dev/null\n+++ b/package.json\n@@ -0,0 +1 @@\n+{}\n',
+    },
+  })
+  await page.waitForFunction(() => sent.some((a) => a.type === 'preview'))
+  assert.equal(await page.evaluate(() => sent.filter((a) => a.type === 'decide').length), 0)
+  assert.doesNotMatch(await page.locator('body').innerText(), /allow ordinary edits|allow all edits/)
+  await page.getByRole('button', { name: /Yes$/ }).click()
+  await page.waitForFunction(() => sent.some((a) => a.type === 'decide'))
+  const decisions = await page.evaluate(() => sent.filter((a) => a.type === 'decide'))
+  assert.equal(decisions.length, 1)
+  assert.equal(decisions[0].approved, true)
+  assert.equal(decisions[0].acceptEdits, undefined)
+})
+
+test('multiple choices and a custom answer are submitted together exactly once', async (t) => {
+  const { page, update } = await requestReview(t)
+  await update({
+    phase: 'approval',
+    pending: {
+      id: 'multiple',
+      kind: 'question',
+      choices: ['中文', '英文'],
+      title: '支持的语言？',
+      multiSelect: true,
+    },
+  })
+  for (const label of ['中文', '英文', 'Other']) await page.getByText(label, { exact: true }).click()
+  await page.getByLabel('Type your answer…').fill('日语')
+  assert.equal(await page.evaluate(() => sent.filter((a) => a.type === 'decide').length), 0)
+  await page.getByText('Submit answers', { exact: true }).click()
+  await page.waitForFunction(() => sent.some((a) => a.type === 'decide'))
+  assert.deepEqual(
+    await page.evaluate(() => sent.filter((a) => a.type === 'decide').map((a) => [a.id, a.approved, a.note])),
+    [['multiple', true, '中文, 英文, 日语']],
+  )
 })
