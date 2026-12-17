@@ -649,3 +649,16 @@ test('gear and /settings request native preferences, wallet opens account and cl
  await expect(page.getByLabel('剩余 103 积分',{exact:false})).toBeVisible();await expect(page.getByLabel('今日已签到')).toBeDisabled()
  expect(await actions(page,'checkin')).toHaveLength(1);expect(await actions(page,'send')).toHaveLength(0)
 })
+
+test('width and working labels follow live native preferences without losing the draft',async({page})=>{
+ await page.setViewportSize({width:1500,height:800});await setup(page)
+ const input=page.getByLabel('聊天输入框');await input.fill('保留草稿')
+ for(const width of [768,960,1280]){
+  await state(page,{transcriptWidth:width,phase:'thinking',spinnerVerbs:{mode:'replace',verbs:['整理线索']},rows:[{role:'user',text:'测试',time:1,id:'test'}],total:1})
+  await expect(page.locator('.working')).toHaveText('整理线索')
+  for(const selector of ['.thread','footer .column.bottom'])await expect(page.locator(selector)).toHaveCSS('width',`${width}px`)
+  await expect(input).toHaveValue('保留草稿')
+ }
+ await state(page,{phase:'stopping',spinnerVerbs:{mode:'replace',verbs:['整理线索']}})
+ await expect(page.locator('.working')).toHaveText('正在停止')
+})

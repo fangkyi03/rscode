@@ -1798,6 +1798,7 @@ function App() {
   return (
     <div
       class="app"
+      style={{'--kw-transcript-width': `${s.transcriptWidth ?? 1280}px`}}
       onClick={(e) => {
         const el = e.target as Element
         if (!el.closest('button,.popup,textarea')) popup('')

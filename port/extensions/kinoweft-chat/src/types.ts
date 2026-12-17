@@ -41,6 +41,7 @@ export type SideExchange={id:string;question:string;answer:string;pending?:boole
 export type Phase='idle'|'thinking'|'streaming'|'approval'|'tool'|'stopping'
 export type AuthState={stage:'restoring'|'signedOut'|'opening'|'waiting'|'exchanging'|'expired'|'offline'|'signedIn'|'signingOut';error?:string;attempt?:string;opened?:boolean;canCopy?:boolean}
 export type PublicState={
+  transcriptWidth?:number;spinnerVerbs?:import('./preferences.ts').SpinnerVerbs;
   permissionRules?:import('./permissions.ts').PermissionRule[];workspaceRoot?:string;
   scrollToBottomOnSend?:boolean;contextUsageThreshold?:number;showMessageTimestamps?:boolean;pinPrompt?:boolean;earlier?:boolean;later?:boolean;useCtrlEnterToSend?:boolean;escapeStopsGeneration?:boolean;enableNewConversationShortcut?:boolean;enableReopenClosedSessionShortcut?:boolean;
   claiming?:boolean;auth?:AuthState;localLogin?:boolean;

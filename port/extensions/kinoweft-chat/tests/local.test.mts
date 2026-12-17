@@ -194,3 +194,30 @@ test('selected references resolve current file contents with workspace safeguard
  await assert.rejects(pickedFiles(text,['.env'],[],read),/敏感/)
  await assert.rejects(pickedFiles('@../outside',['../outside'],[],read),/无效/)
 })
+
+test('only approved reads save the target, before the native CLI reads its bytes',async t=>{
+ const {call,env,root}=fixture(t),file=join(root,'draft.ts');writeFileSync(file,'old')
+ let saved=0
+ env.saveTarget=async (name,signal)=>{assert.equal(name,'draft.ts');signal.throwIfAborted();saved++;writeFileSync(file,'unsaved buffer')}
+ env.approve=async()=>({approved:false})
+ await assert.rejects(call('read_file',{path:'draft.ts'}),/拒绝/)
+ assert.equal(saved,0)
+ env.approve=async()=>({approved:true})
+ assert.match((await call('read_file',{path:'draft.ts'})).result,/unsaved buffer/)
+ assert.equal(saved,1)
+ env.saveTarget=async()=>{throw Error('save failed')}
+ await assert.rejects(call('read_file',{path:'draft.ts'}),/save failed/)
+ await assert.rejects(call('write_file',{path:'draft.ts',content:'overwrite'}),/save failed/)
+ assert.equal(readFileSync(file,'utf8'),'unsaved buffer')
+})
+test('edits snapshot the saved buffer and delete never triggers autosave',async t=>{
+ const {call,root,env}=fixture(t),file=join(root,'draft.txt');writeFileSync(file,'old')
+ let saved=0
+ env.saveTarget=async()=>{saved++;writeFileSync(file,'live text')}
+ await call('edit_file',{path:'draft.txt',old_text:'live',new_text:'edited'})
+ assert.equal(readFileSync(file,'utf8'),'edited text')
+ assert.equal(env.history.edits(env.session)[0].before,'live text')
+ env.approve=async()=>({approved:false})
+ await assert.rejects(call('delete_file',{path:'draft.txt'}))
+ assert.equal(saved,1)
+})

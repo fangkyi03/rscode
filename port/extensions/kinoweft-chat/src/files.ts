@@ -125,3 +125,19 @@ export async function undoEdits(root:string,history:History,edits:Edit[],approve
   check(d.approved,'已取消撤销')
   for(const e of active){guard(e.path);await restore(e);history.mark(e.session,e.id,'reverted')}
 }
+
+// Called only for a single tool target. Never save all editors on behalf of a model.
+type SaveTarget = {isDirty:boolean;isClosed:boolean;uri:{scheme:string;fsPath:string};save:()=>PromiseLike<boolean>}
+export async function saveToolTarget(root:string,file:string,docs:readonly SaveTarget[],signal:AbortSignal,guard:()=>void){
+  signal.throwIfAborted();guard()
+  const target=path.resolve(root,file)
+  const doc=docs.find(d=>d.isDirty&&d.uri.scheme==='file'&&path.resolve(d.uri.fsPath)===target)
+  if(!doc)return
+  check(!path.isAbsolute(file),'请使用工作区相对路径')
+  await safePath(root,file)
+  signal.throwIfAborted();guard()
+  check(!doc.isClosed,'文件已关闭，请重新操作')
+  if(doc.isDirty)check(await doc.save(),'无法自动保存文件，请先手动保存后重试')
+  signal.throwIfAborted();guard()
+  check(!doc.isDirty,'文件有新的更改，请重试')
+}

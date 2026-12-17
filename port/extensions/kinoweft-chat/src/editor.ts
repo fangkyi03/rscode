@@ -1,3 +1,4 @@
+import {mentionFilter} from './mention-filter.ts'
 import {ReviewEditor} from './review-editor.ts'
 import type {Conversation} from './session.ts'
 import * as vscode from 'vscode'
@@ -6,7 +7,7 @@ import * as path from 'node:path'
 import * as fs from 'node:fs/promises'
 import {cellDetails,failureDetails,problemDetails,relevantProblems} from './fixes.ts'
 import {check,isData,type Attachment,type Chip,type Edit} from './types.ts'
-import {excluded,fileAttachment,relative,safePath,list} from './files.ts'
+import {saveToolTarget,excluded,fileAttachment,relative,safePath,list} from './files.ts'
 import {discoverProject} from './project.ts'
 import {redact} from './processes.ts'
 export const setting=<T>(key:string,fallback:T)=>vscode.workspace.getConfiguration('kinoweft').get<T>(key,fallback)
@@ -25,13 +26,30 @@ export class Editor implements vscode.Disposable,vscode.TextDocumentContentProvi
     }))
     if(vscode.window.onDidEndTerminalShellExecution)this.listeners.push(vscode.window.onDidEndTerminalShellExecution(e=>{const found=this.terminal.find(x=>x.name===e.terminal.name&&x.command===redact(e.execution.commandLine.value));if(found)found.status=e.exitCode}))
   }
-  dispose(){this.disposed=true;this.reviews.dispose();this.listeners.forEach(l=>l.dispose());this.terminal=[];this.previews.clear();this.plans.clear()}
+  dispose(){this.disposed=true;this.resetFilter();this.reviews.dispose();this.listeners.forEach(l=>l.dispose());this.terminal=[];this.previews.clear();this.plans.clear()}
   get trusted(){return Boolean(!this.disposed&&this.root&&this.root===rootFolder()&&vscode.workspace.isTrusted)}
   guard(file?:string){check(this.trusted,'请先打开并信任本机工作区');if(file)check(!vscode.workspace.notebookDocuments?.some(d=>d.isDirty&&d.uri.scheme==='file'&&path.resolve(d.uri.fsPath)===path.resolve(this.root,file))&&!vscode.workspace.textDocuments.some(d=>d.uri.scheme==='file'&&path.resolve(d.uri.fsPath)===path.resolve(this.root,file)&&d.isDirty),'文件有未保存的更改，请先保存后重试')}
   relative(uri:vscode.Uri){if(uri.scheme!=='file'||!this.trusted)return;try{const rel=relative(this.root,uri.fsPath);if(!excluded(rel))return rel}catch{}return}
-  automatic(force=false):Attachment|undefined{
+  async saveTarget(file:string,signal:AbortSignal){
+    if(!setting('autosave',true))return
+    await saveToolTarget(this.root,file,[...vscode.workspace.notebookDocuments,...vscode.workspace.textDocuments],signal,()=>this.guard())
+    this.guard(file)
+  }
+  private checked?:{file:string;allowed:boolean;controller:AbortController}
+  resetFilter(){this.checked?.controller.abort();this.checked=undefined}
+  private allowed(file:string,changed:()=>void){
+    if(this.checked?.file===file)return this.checked.allowed
+    this.resetFilter()
+    const entry=this.checked={file,allowed:false as boolean,controller:new AbortController()}
+    void mentionFilter(this.root,setting('respectGitIgnore',true),entry.controller.signal)(file).then(allowed=>{
+      if(this.checked===entry&&allowed&&!this.disposed){entry.allowed=true;changed()}
+    }).catch(()=>{})
+    return false
+  }
+  automatic(force=false,changed=()=>{}):Attachment|undefined{
     const e=vscode.window.activeTextEditor;if(!e)return
     const file=this.relative(e.document.uri);if(!file)return
+    if(!force&&!this.allowed(file,changed))return
     const sel=e.selection
     if(!sel.isEmpty&&(force||setting('attachSelection',true))){
       const start=sel.start.line+1,end=sel.end.line+(sel.end.character?1:0)
@@ -122,7 +140,13 @@ export class Editor implements vscode.Disposable,vscode.TextDocumentContentProvi
       const result=await vscode.workspace.findFiles(new vscode.RelativePattern(this.root,`**/*${pattern}*`),'**/{.git,node_modules,target,dist,build,.next,vendor}/**',140,cancel.token)
       const set=new Set<string>();for(const uri of result){const p=this.relative(uri);if(!p)continue;set.add(p);const parent=path.posix.dirname(p);if(parent!=='.')set.add(parent+'/')}
       if(!set.size&&!signal.aborted)for(const file of await list(this.root,'.',signal,5,1000))set.add(file)
-      return [...set].filter(n=>n.toLowerCase().includes(normalized)).sort((a,b)=>a.length-b.length).slice(0,24)
+      const allowed=mentionFilter(this.root,setting('respectGitIgnore',true),signal),items:string[]=[]
+      for(const file of [...set].filter(n=>n.toLowerCase().includes(normalized)).sort((a,b)=>a.length-b.length)){
+        if(signal.aborted||!this.trusted)return []
+        if(await allowed(file).catch(()=>false))items.push(file)
+        if(items.length===24)break
+      }
+      return signal.aborted?[]:items
     }finally{signal.removeEventListener('abort',stop);cancel.dispose()}
   }
   async discover(){

@@ -209,6 +209,8 @@ import { panels } from './panels.tsx'
     preferredLocation: state.isTab ? 'panel' : 'sidebar',
     initialPermissionMode: mode(),
     focusViewEnabled: !!state.focusMode,
+    contextUsageThreshold: state.contextUsageThreshold,
+    spinnerVerbsConfig: state.spinnerVerbs,
     useCtrlEnterToSend: state.useCtrlEnterToSend,
     attachOpenFile: state.attachOpenFile,
     attachSelection: state.attachSelection,
@@ -974,6 +976,8 @@ import { panels } from './panels.tsx'
     if (m.type === 'state') {
       const old = state
       state = m.state
+      if(old?.transcriptWidth!==state.transcriptWidth)
+        document.documentElement.style.setProperty('--kw-transcript-width',`${state.transcriptWidth??1280}px`)
       if (loaded && state.scope !== scope) {
         // The host replaces the old document. Never navigate a Webview to about:blank.
         document.getElementById('root').style.display = 'none'
@@ -990,7 +994,8 @@ import { panels } from './panels.tsx'
         return
       }
       if (old?.session.model !== state.session.model || old?.catalogVersion !== state.catalogVersion ||
-          ['useCtrlEnterToSend','attachOpenFile','attachSelection','escapeStopsGeneration','showMessageTimestamps','scrollToBottomOnSend','pinPrompt'].some(k=>old?.[k]!==state[k]))
+          JSON.stringify(old?.spinnerVerbs)!==JSON.stringify(state.spinnerVerbs) ||
+          ['focusMode','contextUsageThreshold','useCtrlEnterToSend','attachOpenFile','attachSelection','escapeStopsGeneration','showMessageTimestamps','scrollToBottomOnSend','pinPrompt'].some(k=>old?.[k]!==state[k]))
         call('update_state', { state: config(), config: catalog() })
       if (old?.session.id !== state.session.id && channel) init()
       else sync()

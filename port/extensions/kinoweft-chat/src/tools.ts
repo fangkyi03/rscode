@@ -4,7 +4,7 @@ import {check,required,type Data,type Call,type Mode,type Edit,type Tool,type Jo
 import {reviewEdit, diffText,type Approve} from './files.ts'
 import {Jobs,parseCommand,showCommand} from './processes.ts'
 import type {History} from './history.ts'
-export type Environment={blockCommands?:boolean;acceptEdits?:()=>boolean;transport?:import('./protocol.ts').Transport;modelKey?:string;hooks?:Hook[];agents?:string[];delegate?:(a:Data)=>Promise<string>;children?:()=>Job[];stopTask?:(id:string)=>boolean;tasks?:(items:Todo[])=>void;currentTasks?:()=>Todo[];root:string;history:History;jobs:Jobs;session:string;turn:string;mode:Mode;signal:AbortSignal;approve:Approve;guard:(file?:string)=>void;notify:()=>void;readApproved:()=>boolean;editor:(kind:string,path?:string)=>string;skills:string[];configured:string[]}
+export type Environment={saveTarget?:(file:string,signal:AbortSignal)=>Promise<void>;blockCommands?:boolean;acceptEdits?:()=>boolean;transport?:import('./protocol.ts').Transport;modelKey?:string;hooks?:Hook[];agents?:string[];delegate?:(a:Data)=>Promise<string>;children?:()=>Job[];stopTask?:(id:string)=>boolean;tasks?:(items:Todo[])=>void;currentTasks?:()=>Todo[];root:string;history:History;jobs:Jobs;session:string;turn:string;mode:Mode;signal:AbortSignal;approve:Approve;guard:(file?:string)=>void;notify:()=>void;readApproved:()=>boolean;editor:(kind:string,path?:string)=>string;skills:string[];configured:string[]}
 const schemas:Record<string,[string,string[]]>={
   read_file:['Read text from a workspace file. Optional 1-based start and end lines.',['path','start?','end?']],
   list_files:['List workspace files and folders. Use . for the workspace root.',['path']],
@@ -65,7 +65,12 @@ export async function invoke(c:Call,env:Environment):Promise<{result:string;diff
   if(name==='skill')check(env.skills.includes(arg('name')),'未找到当前工作区技能')
   if(['mcp','plugin'].includes(name))check(env.configured.includes(name+':'+arg('server')),'未配置此外部工具')
   const edit=['write_file','edit_file','edit_notebook','delete_file'].includes(name)
-  if(edit)guard(arg('path'))
+  if(edit){
+    const file=arg('path')
+    // Capture the user's buffer before the CLI snapshots the original for review.
+    if(name!=='delete_file')await env.saveTarget?.(file,signal)
+    signal.throwIfAborted();guard(file)
+  }
   let staged:Edit|undefined,partial=false
   const result=await env.jobs.invoke({root,mode,signal,session:env.session,name,args:a,notify:env.notify,confirm:async proposal=>{
     guard();signal.throwIfAborted()
@@ -75,7 +80,9 @@ export async function invoke(c:Call,env:Environment):Promise<{result:string;diff
         const d=await approve({id,kind:'read',title:({read_file:'读取文件',list_files:'列出目录',search:'搜索工作区',glob:'匹配文件',read_notebook:'读取 Notebook 单元格',skill:'加载工作区技能'} as Record<string,string>)[name],detail:JSON.stringify(a,null,2)+'\n\n结果将发送给当前模型。',canRemember:true})
         check(d.approved,d.note||'用户拒绝读取')
       }
-      guard();return {}
+      // A declined read must never save a dirty document.
+      if(name==='read_file'||name==='read_notebook')await env.saveTarget?.(arg('path'),signal)
+      signal.throwIfAborted();guard();return {}
     }
     if(edit){
       const file=arg('path'),{before,after}=proposal

@@ -1,3 +1,4 @@
+import {spinnerVerbs,transcriptPixels} from './preferences.ts'
 import {enabledTools,setToolEnabled} from './external.ts'
 import {adjacentSession,sessionIndex,type SessionOperation} from './sessions.ts'
 import {permissionRules} from './permissions.ts'
@@ -43,9 +44,9 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
   private cliReady=false;private disposed=false;private sidebar?:Frame;private frames=new Set<Frame>();private active=new Map<string,Conversation>();private waiting:((f:Frame)=>void)[]=[]
   private catalogVersion=0
   private tree?:SessionTree;private currentId=''
-  private remembered='';private recentClose?:{kind:'chat'|'file';id?:string};private focusMode=false;private refreshId=0;private generation=0;private init:Promise<void>;private lifetime=new AbortController();private status:vscode.StatusBarItem
+  private remembered='';private recentClose?:{kind:'chat'|'file';id?:string};private refreshId=0;private generation=0;private init:Promise<void>;private lifetime=new AbortController();private status:vscode.StatusBarItem
   constructor(ctx:vscode.ExtensionContext){
-    this.ctx=ctx;this.jobs=new Jobs(bundledCli(ctx.extensionPath));this.cliReady=this.jobs.available();this.transport=this.network();this.history=this.store();this.focusMode=ctx.globalState.get('focusMode',false)
+    this.ctx=ctx;this.jobs=new Jobs(bundledCli(ctx.extensionPath));this.cliReady=this.jobs.available();this.transport=this.network();this.history=this.store()
     this.status=vscode.window.createStatusBarItem('kinoweft',vscode.StatusBarAlignment.Right,9);this.status.name='KinoWeft Chat';this.status.command='kinoweft.toggleChat';this.status.text='$(comment-discussion) KinoWeft';this.status.tooltip='打开 AI 聊天';this.status.show()
     this.tree=new SessionTree({
       scope:()=>this.profile&&this.auth.stage==='signedIn'?this.history.scope:'',current:()=>this.currentId||this.remembered,
@@ -77,6 +78,12 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
   }
   get root(){return this.bridge.root}get trusted(){return this.bridge.trusted}get maxPoints(){return setting<number>('maxPoints',0)}get maxSteps(){return Math.max(1,Math.min(80,setting('maxSteps',20)))}
   editor=(kind:string,file?:string)=>this.bridge.data(kind,file)
+  saveTarget=(file:string,signal:AbortSignal)=>this.bridge.saveTarget(file,signal)
+  private get focusMode(){return setting('focusView',false)}
+  private async setFocusMode(value:boolean){
+    await vscode.workspace.getConfiguration('kinoweft').update('focusView',value,vscode.ConfigurationTarget.Global)
+    this.broadcast()
+  }
   guard=(file?:string)=>this.bridge.guard(file)
   private network(){
     const gateway=new Gateway(KINOWEFT_SERVICE,this.ctx.secrets,new DeviceBridge(this.jobs.cli))
@@ -215,7 +222,7 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
   private show(f:Frame,r:Conversation){f.find?.abort();f.run=r;f.at=undefined;f.showingHistory=false;this.markRead(f);this.persist(f);this.push(f);this.post(f,{type:'focus'})}
   private persist(f:Frame){if(!f.panel){this.remembered=f.run.session.id;void this.ctx.workspaceState.update(this.last(),this.remembered)}}
   private summaries(q='',archived=false,offset=0,limit=51):Summary[]{return this.history.search(q,archived,offset,limit).map(m=>({...m,open:[...this.frames].some(f=>f.run.session.id===m.id),running:this.active.get(m.id)?.running,pending:!!(this.active.get(m.id)?.pending||this.active.get(m.id)?.session.plan||m.pending)}))}
-  private automatic(r:Conversation){const item=this.bridge.automatic();return item&&item.id!==r.exclude&&!r.attachments.some(a=>a.path===item.path)?item:undefined}
+  private automatic(r:Conversation){const item=this.bridge.automatic(false,()=>this.broadcast());return item&&item.id!==r.exclude&&!r.attachments.some(a=>a.path===item.path)?item:undefined}
   private push(f:Frame){
     if(!f.ready||f.gone||this.disposed)return
     // A native Webview has no navigable document URL. Replace its contents through
@@ -228,6 +235,8 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
     }
     const r=f.run,s=r.session,auto=this.automatic(r),latest=s.entries.findLast(e=>e.usage)?.usage
     const state:PublicState={auth:this.auth,localLogin:this.transport.gateway.localLogin,project:this.project.info,memory:this.trusted?this.memory:'',usingMemory:r.usingMemory,rules:r.rules.map(a=>a.label),todos:r.todos,hookEnabled:r.hookEnabled,cliReady:this.cliReady,scope:this.history.scope,workspace:path.basename(this.root),trusted:this.trusted,models:this.models,catalogVersion:this.catalogVersion,loading:this.loading,authBusy:!!this.login,profile:this.profile,session:summary(s),effort:s.effort,...messagePage(s.entries,f.at),scrollToBottomOnSend:setting('scrollToBottomOnSend',true),contextUsageThreshold:setting('contextUsageThreshold',50),showMessageTimestamps:setting('showMessageTimestamps',true),pinPrompt:setting('pinPrompt',true),useCtrlEnterToSend:setting('useCtrlEnterToSend',false),escapeStopsGeneration:setting('escapeStopsGeneration',true),enableNewConversationShortcut:setting('enableNewConversationShortcut',false),enableReopenClosedSessionShortcut:setting('enableReopenClosedSessionShortcut',true),total:s.entries.length,activity:r.activity,phase:r.phase,stream:r.stream,streamModel:r.streamModel,changes:r.changes,pending:r.pending?{...r.pending,proposal:undefined}:undefined,plan:r.session.plan,queuePaused:r.queuePaused,queue:r.queue.map(q=>({id:q.id,text:q.prompt.text,mode:q.prompt.mode,model:q.prompt.model,effort:q.prompt.effort,labels:q.prompt.attachments.map(a=>a.label)})),automatic:auto?chip(auto):undefined,attachments:r.attachments.map(chip),usage:sessionUsage(s.entries),estimated:latest?latest.input_tokens+latest.output_tokens:estimate(r.stream),error:r.error,notice:r.notice,recent:!s.entries.length&&this.profile?this.history.search('',false,0,6).map(m=>({...m,running:this.active.get(m.id)?.running,pending:!!(this.active.get(m.id)?.pending||this.active.get(m.id)?.session.plan||m.pending)})):[],jobs:[...this.delegation.list(s.id),...this.jobs.list(s.id)],toolNames:this.configured,toolCheck:r.inspection.state,skillNames:this.project.info.skills.map(v=>v.name),sideThread:r.sideThread,isTab:!!f.panel,focusMode:this.focusMode,attachOpenFile:setting('attachOpenFile',true),attachSelection:setting('attachSelection',true),readApproved:r.readApproved,cloudError:this.cloudError}
+    state.transcriptWidth=transcriptPixels(setting('transcriptWidth','wide'))
+    state.spinnerVerbs=spinnerVerbs(setting('spinnerVerbs',undefined))
     state.claiming=this.claiming
     state.permissionRules=permissionRules({trusted:this.trusted,cliReady:this.cliReady,tools:!!r.model?.tools,mode:s.mode,readApproved:r.readApproved,external:!!enabledTools(s,this.configured).length||!!s.blockCommands&&!!this.configured.length,blockCommands:s.blockCommands})
     if(this.trusted)state.workspaceRoot=this.root
@@ -380,6 +389,7 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
   async shortcut(action:string){
     const active=[...this.frames].find(f=>f.panel?.active)
     const current=active??this.sidebar
+    if(action==='focusView')return this.setFocusMode(!this.focusMode)
     if(action==='toggleFocus'){
       if(active||current?.focused)return this.focusEditor()
       return this.reveal('')
@@ -672,7 +682,7 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
       case 'openAttachment':{const a=r.attachments.find(item=>item.id===id)??this.automatic(r);check(a?.id===id,'该附件已失效');await this.bridge.openAttachment(a);break}
       case 'image':r.attach(imageAttachment(required(m.label,300),required(m.body,8_000_000)));break
       case 'remove':{
-        const a=r.attachments.find(a=>a.id===id),auto=this.bridge.automatic()
+        const a=r.attachments.find(a=>a.id===id),auto=this.bridge.automatic(false,()=>this.broadcast())
         if(auto&&(auto.id===id||a?.path===auto.path))r.exclude=auto.id
         r.attachments=r.attachments.filter(a=>a.id!==id);r.notify();break
       }
@@ -839,7 +849,7 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
         if(s.revision)r.save();else r.notify();break
       }
       case 'export':{const u=await vscode.window.showSaveDialog({title:'导出会话',filters:{Markdown:['md']},defaultUri:vscode.Uri.file(path.join(this.root||this.ctx.globalStorageUri.fsPath,'KinoWeft.md'))});if(u)await vscode.workspace.fs.writeFile(u,Buffer.from(exportText(s)));break}
-      case 'focus':this.focusMode=typeof m.value==='boolean'?m.value:!this.focusMode;void this.ctx.globalState.update('focusMode',this.focusMode);this.broadcast();break
+      case 'focus':await this.setFocusMode(typeof m.value==='boolean'?m.value:!this.focusMode);break
       case 'diff':case 'openFile':{const edit=this.history.edits(s.id).find(x=>x.id===id);check(edit,'找不到该更改');if(m.type==='diff')await this.bridge.preview(edit);else await this.bridge.openFile(edit.path);break}
       case 'preview':{const proposal=r.pending;check(proposal?.proposal&&proposal.id===id,'尚无更改预览或已过期');await this.bridge.proposed(r);break}
       case 'planDocument':{
@@ -936,5 +946,8 @@ export function activate(ctx:vscode.ExtensionContext){
   for(const name of ['acceptChange','rejectChange'])ctx.subscriptions.push(vscode.commands.registerCommand('kinoweft.'+name,(uri?:vscode.Uri,line?:number,revision?:number)=>host.bridge.reviews.atCursor(name==='acceptChange',uri,line,revision).catch(e=>vscode.window.showErrorMessage(err(e)))))
   let timer:NodeJS.Timeout|undefined
   const changed=()=>{clearTimeout(timer);timer=setTimeout(()=>host.broadcast(),100)}
-  ctx.subscriptions.push(vscode.window.onDidChangeWindowState(e=>{if(e.focused)void host.syncLogin()}),vscode.window.onDidChangeActiveTextEditor(changed),vscode.window.onDidChangeTextEditorSelection(changed),vscode.window.tabGroups.onDidChangeTabs(e=>{if(e.closed.some(tab=>!(tab.input instanceof vscode.TabInputWebview&&[viewType,'mainThreadWebview-'+viewType].includes(tab.input.viewType))))void host.clearClosedSession()}),vscode.workspace.onDidGrantWorkspaceTrust(()=>void host.changeScope(true)),vscode.workspace.onDidChangeWorkspaceFolders(()=>void host.changeScope(true)),vscode.workspace.onDidChangeConfiguration(e=>{if(e.affectsConfiguration('kinoweft'))changed()}),{dispose:()=>clearTimeout(timer)})
+  const filters=vscode.workspace.createFileSystemWatcher('**/{.gitignore,.ignore}')
+  const invalidate=()=>{host.bridge.resetFilter();changed()}
+  ctx.subscriptions.push(filters,filters.onDidCreate(invalidate),filters.onDidChange(invalidate),filters.onDidDelete(invalidate))
+  ctx.subscriptions.push(vscode.window.onDidChangeWindowState(e=>{if(e.focused)void host.syncLogin()}),vscode.window.onDidChangeActiveTextEditor(changed),vscode.window.onDidChangeTextEditorSelection(changed),vscode.window.tabGroups.onDidChangeTabs(e=>{if(e.closed.some(tab=>!(tab.input instanceof vscode.TabInputWebview&&[viewType,'mainThreadWebview-'+viewType].includes(tab.input.viewType))))void host.clearClosedSession()}),vscode.workspace.onDidGrantWorkspaceTrust(()=>void host.changeScope(true)),vscode.workspace.onDidChangeWorkspaceFolders(()=>void host.changeScope(true)),vscode.workspace.onDidChangeConfiguration(e=>{if(e.affectsConfiguration('kinoweft.respectGitIgnore'))invalidate();else if(e.affectsConfiguration('kinoweft'))changed()}),{dispose:()=>clearTimeout(timer)})
 }

@@ -249,7 +249,11 @@ export function Turns({s,send,rewind,open,models}:{models:()=>void;s:PublicState
  </div>)}</>
 }
 export function Activity({s}:{s:PublicState}){
+ const [seed]=useState(()=>Math.random())
+ const custom=s.spinnerVerbs
+ const verbs=custom?.mode==='replace'?custom.verbs:['正在思考',...(custom?.verbs??[])]
+ const waiting=s.phase==='thinking'&&custom&&verbs.length?verbs[Math.floor(seed*verbs.length)]:undefined
  const current=s.activity?.split(' · ')??[],action=toolNames[current[0]]
- const text=s.phase==='stopping'?'正在停止':s.phase==='streaming'?'正在生成':action?[action,current.slice(1).join(' · ')].join(' '):s.activity||'正在处理'
+ const text=s.phase==='stopping'?'正在停止':s.phase==='streaming'?'正在生成':action?[action,current.slice(1).join(' · ')].join(' '):waiting||s.activity||'正在处理'
  return <div class="working" role="status"><LoaderCircle class="spin"/><span>{text}</span></div>
 }

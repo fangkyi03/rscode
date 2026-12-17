@@ -211,3 +211,4 @@ dialog.rewind{padding:12px;margin:auto;width:min(416px,calc(100vw - 24px));max-h
 .rewind-files ul{font:12px/1.55 var(--mono);max-height:16vh;overflow:auto;padding-inline-start:18px;margin:5px 0}.rewind-actions{gap:6px;justify-content:flex-end}.rewind-actions button{padding:6px 10px;gap:5px}.rewind-actions kbd{font-size:11px;opacity:.8}
 .model-wallet{display:flex;align-items:center;min-width:0}
 @media(min-width:380px) and (max-width:520px){.controls{flex-wrap:wrap}.controls .compose-left{display:contents}.controls .model-wallet{order:1;width:100%}}
+.transcript .thread, .transcript .column, footer .column.bottom {width:100%;max-width:var(--kw-transcript-width,1280px);margin-inline:auto}

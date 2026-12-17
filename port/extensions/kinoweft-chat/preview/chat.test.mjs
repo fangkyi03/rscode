@@ -1081,3 +1081,18 @@ for (const width of [270, 390, 720]) test(`inline wallet and native settings sta
   }
   assert.deepEqual(await page.evaluate(()=>sent.filter(m=>['checkin','send'].includes(m.type)).map(m=>m.type)),['checkin'])
 })
+
+test('live native transcript width updates the composer without resetting input', async t => {
+  const { page, update } = await panel(t, 1500)
+  await update({ transcriptWidth: 768 })
+  const input = page.getByLabel('Message input', { exact: true })
+  await input.fill('保留草稿')
+  const rows=[{role:'assistant',id:'reply',text:'响应测试'}]
+  await update({transcriptWidth:768,rows})
+  for (const width of [768, 960, 1280]) {
+    await update({ transcriptWidth: width, focusMode: true, rows })
+    await page.waitForFunction(w => document.querySelector('[aria-label="Message input"]')?.closest('[class^=inputWrapper_]')?.getBoundingClientRect().width === w, width)
+    assert.equal((await page.locator('[class^="turn_07S1Yg"]').first().boundingBox()).width, width)
+    assert.match(await input.innerText(), /保留草稿/)
+  }
+})

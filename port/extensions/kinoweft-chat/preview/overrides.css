@@ -67,3 +67,7 @@ kw-settings,kw-settings button,kw-balance { display:inline-flex;align-items:cent
 kw-settings button { height:26px;width:26px;padding:0 }
 kw-balance:empty { display:none }
 .kw-wallet-notice {position:fixed;bottom:112px;left:50%;transform:translateX(-50%);background:var(--vscode-quickInput-background,var(--kw-panel-bg,#202124));color:var(--vscode-foreground,var(--kw-panel-fg,#ededed));border:1px solid #8885;padding:7px 12px;border-radius:8px;font-size:12px;z-index:9999;pointer-events:none;max-width:80vw;overflow-wrap:anywhere}
+
+/* Keep the composer, approval cards and messages on the same width setting. */
+[class^='inputContainer_07S1Yg'],[class^='permissionsContainer_07S1Yg'],[class^='bannerOverCard_07S1Yg'],[class^='inputWrapper_cKsPxg'] {max-width:var(--kw-transcript-width,1280px)}
+[class^='messagesContainer_07S1Yg'] > [class^='turn_07S1Yg'] {width:100%;max-width:var(--kw-transcript-width,1280px);margin-inline:auto;box-sizing:border-box}

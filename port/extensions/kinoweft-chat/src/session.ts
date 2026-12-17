@@ -12,6 +12,7 @@ export interface Services {
   review?:(r:Conversation,request:Approval|PlanReview)=>void;
   enhance?:(r:Conversation,env:Environment)=>void;
   history:History;transport:Transport;jobs:Jobs;root:string;trusted:boolean;models:Model[];skills:string[];configured:string[];maxSteps:number;maxPoints?:number;
+  saveTarget?:Environment['saveTarget']
   editor:(kind:string,path?:string)=>string;guard:(file?:string)=>void;updated:(run:Conversation,full?:boolean)=>void;finished:(run:Conversation,cloud:boolean)=>void
 }
 export class Conversation {
@@ -63,7 +64,7 @@ export class Conversation {
   private delta(text:string){this.phase='streaming';this.stream+=text;this.timer??=setTimeout(()=>{this.timer=undefined;this.notify()},40)}
   private options(prompt:Prompt,model:Model,signal:AbortSignal,shared?:Transport):TurnOptions{
     const svc=this.svc,transport=shared??withBudget(svc.transport,svc.maxPoints)
-    const env:Environment|undefined=svc.trusted?{root:svc.root,history:svc.history,jobs:svc.jobs,session:this.session.id,turn:randomUUID(),mode:prompt.mode,signal,approve:this.approve,guard:svc.guard,notify:()=>this.notify(),readApproved:()=>this.readApproved,editor:svc.editor,skills:svc.skills,configured:enabledTools(this.session,svc.configured)}:undefined
+    const env:Environment|undefined=svc.trusted?{root:svc.root,history:svc.history,jobs:svc.jobs,session:this.session.id,turn:randomUUID(),mode:prompt.mode,signal,approve:this.approve,guard:svc.guard,saveTarget:svc.saveTarget,notify:()=>this.notify(),readApproved:()=>this.readApproved,editor:svc.editor,skills:svc.skills,configured:enabledTools(this.session,svc.configured)}:undefined
     if(env){
       env.acceptEdits=()=>this.session.mode==='edits'
       env.transport=transport;env.modelKey=prompt.model;env.tasks=items=>{this.todos=items;this.notify()};env.currentTasks=()=>this.todos

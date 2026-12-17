@@ -588,6 +588,32 @@
     "configuration": {
       "title": "KinoWeft Chat",
       "properties": {
+        "kinoweft.autosave": {
+          "type": "boolean", "default": true, "scope": "application",
+          "description": "本地工具读取或编辑文件前自动保存该文件的未保存更改。关闭后读取磁盘版本，编辑前需手动保存。"
+        },
+        "kinoweft.respectGitIgnore": {
+          "type": "boolean", "default": true, "scope": "application",
+          "description": "在 @ 文件建议及自动附加的上下文中排除 .gitignore 匹配的文件。关闭后仍遵守 .ignore 和敏感文件限制。"
+        },
+        "kinoweft.focusView": {
+          "type": "boolean", "default": false, "scope": "application",
+          "description": "在对话中折叠工具调用，突出提问和回复。按 Ctrl+Alt+F 切换精简视图。"
+        },
+        "kinoweft.transcriptWidth": {
+          "type": "string", "enum": ["narrow", "medium", "wide"], "default": "wide", "scope": "application",
+          "enumItemLabels": ["窄 · 768 px", "中 · 960 px", "宽 · 1280 px"],
+          "description": "设置会话消息和输入框的最大宽度。"
+        },
+        "kinoweft.spinnerVerbs": {
+          "type": "object", "scope": "application", "default": {"mode": "append", "verbs": []},
+          "properties": {
+            "mode": {"type": "string", "enum": ["append", "replace"]},
+            "verbs": {"type": "array", "maxItems": 100, "items": {"type": "string", "maxLength": 50}}
+          },
+          "additionalProperties": false,
+          "description": "自定义等待回复时显示的文字。append 追加到默认文案，replace 只使用自定义文案。"
+        },
         "kinoweft.showFixActions": {
           "type": "boolean", "default": true, "scope": "application",
           "description": "在错误、警告和测试失败消息中显示 AI 修复操作。"
@@ -754,6 +780,7 @@
     "diff": "8.0.4",
     "esbuild": "0.27.2",
     "highlight.js": "11.11.1",
+    "ignore": "7.0.5",
     "lucide-preact": "0.552.0",
     "markdown-it": "14.3.4",
     "preact": "10.29.8",
