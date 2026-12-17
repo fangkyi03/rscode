@@ -10,7 +10,7 @@ import {definitionAttachment,emptyProject,projectRule,type Catalog} from './proj
 import {Gateway,type LoginHandle} from './auth.ts'
 import {DeviceBridge,LoginError,watchLogin} from './credentials.ts'
 import type {AuthState} from './types.ts'
-import {History,branch,compact,exportText,newSession,previousQuestion,adjacentPrompt,messagePage,findMessages,scopeKey,summary} from './history.ts'
+import {History,branch,forkAt,compact,exportText,newSession,previousQuestion,adjacentPrompt,messagePage,findMessages,scopeKey,summary} from './history.ts'
 import {referenceName,hasReference} from './references.ts'
 import {Network} from './protocol.ts'
 import {Editor,chip,setting} from './editor.ts'
@@ -557,7 +557,8 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
     }
     if(auto&&m.auto===auto.id&&!attachments.some(a=>a.path&&a.path===auto.path))attachments.push(auto)
     if(attachments.some(a=>a.kind!=='image'))this.guard()
-    r.submit({text,attachments,mode,model:s.model,effort:s.effort});r.attachments=[];r.exclude='';this.post(f,{type:'accepted',session:s.id});this.push(f)
+    const messageId=KINOWEFT_LOCAL_PREVIEW&&typeof m.messageId==='string'?m.messageId:undefined
+    r.submit({text,messageId,attachments,mode,model:s.model,effort:s.effort});r.attachments=[];r.exclude='';this.post(f,{type:'accepted',session:s.id});this.push(f)
   }
   private async handle(f:Frame,m:Action){
     if(f.gone||this.disposed)return
@@ -672,6 +673,11 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
         await this.bridge.reviews.sync(r);break
       }
       case 'decide':if(m.approved&&r.pending?.kind==='edit')this.bridge.reviews.validate(r);r.choose(id,{revision:typeof m.revision==='number'?m.revision:undefined,approved:m.approved===true,acceptEdits:m.acceptEdits===true,remember:m.remember===true,note:typeof m.note==='string'?m.note.slice(0,4096):undefined,selected:Array.isArray(m.selected)?m.selected.filter(x=>Number.isSafeInteger(x)):undefined});break
+      case 'rewindFiles':{
+        this.ensureIdle(r)
+        check(m.dryRun===true||typeof m.checkpoint==='string','请先预览回退范围')
+        return r.rewindFiles(id,m.dryRun===true?undefined:String(m.checkpoint))
+      }
       case 'rewind':{
         const action=m.action;check(action==='fork'||action==='code'||action==='both'||action==='session','未知回退操作')
         check(!this.delegation.hasRunning(s.id),'请先等待子任务完成')
@@ -738,8 +744,15 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
       case 'copy':{const e=id?item():s.entries.findLast(e=>e.message.role==='assistant'&&e.message.content);check(e,'没有可复制的回复');await vscode.env.clipboard.writeText(e.prompt??e.message.content);this.tip(f,'已复制');break}
       case 'code':{const text=required(m.text,500000);if(m.op==='copy'){await vscode.env.clipboard.writeText(text);this.tip(f,'代码已复制')}else if(m.op==='new')await vscode.window.showTextDocument(await vscode.workspace.openTextDocument({content:text}));else if(m.op==='insert'){const editor=vscode.window.activeTextEditor;check(editor&&this.bridge.relative(editor.document.uri),'请先打开工作区中的文本文件');check(await editor.edit(b=>b.replace(editor.selection,text)),'无法插入代码')}break}
       case 'link':{const u=new URL(required(m.url,4096));check(u.protocol==='https:'&&!u.username&&!u.password,'仅支持 HTTPS 链接');if(await vscode.window.showInformationMessage(`在浏览器中打开 ${u.host}？`,{modal:true,detail:u.href},'打开')==='打开')await vscode.env.openExternal(vscode.Uri.parse(u.href));break}
+      case 'forkSession':{
+        check(KINOWEFT_LOCAL_PREVIEW&&m.panelRequest,'无效的会话请求')
+        check(!r.running&&!r.queue.length&&!s.archived&&s.entries.length,'请在会话完成后创建分支')
+        const copy=forkAt(s,id,m.manual===true)
+        this.history.save(copy);this.tree?.refresh()
+        return summary(copy)
+      }
       case 'fork':{let end=id?s.entries.indexOf(item())+1:s.entries.length;while(end<s.entries.length&&s.entries[end].message.role==='tool')end++;this.fork(f,s,end);break}
-      case 'compact':{check(!r.running,'请等待当前任务完成');const next=this.create(compact(s));next.save();this.show(f,next);break}
+      case 'compact':{check(!r.running&&!s.plan&&!r.queue.length,'请等待当前任务完成');const next=this.create(compact(s));next.save();this.show(f,next);break}
       case 'edit':case 'retry':{
         const source=item()
         if(m.type==='retry'){

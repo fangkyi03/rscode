@@ -103,15 +103,22 @@ export async function reviewEdit(e:Edit,approve:Approve,guard:Guard,auto=false){
   }
   guard();return e
 }
-export async function undoEdits(root:string,history:History,edits:Edit[],approve:Approve,guard:(name:string)=>void,restore:(e:Edit)=>Promise<void>){
-  const active:Edit[]=[],shadow=new Map<string,string|null>()
+// Simulate restores in reverse order. A preview must never change the journal or disk.
+export async function inspectUndo(root:string,edits:Edit[],guard:(name:string)=>void){
+  const active:Edit[]=[],unused:Edit[]=[],shadow=new Map<string,string|null>()
   for(const e of edits){
     if(e.state==='reverted')continue
+    guard(e.path)
     if(!shadow.has(e.path))shadow.set(e.path,(await snapshot(root,e.path)).body)
     const current=shadow.get(e.path)
-    if(current===e.before&&e.state==='pending'){history.mark(e.session,e.id,'reverted');continue}
+    if(current===e.before&&e.state==='pending'){unused.push(e);continue}
     check(current===e.after,`${e.path} 已被修改，无法安全撤销`);guard(e.path);shadow.set(e.path,e.before);active.push(e)
   }
+  return {active,unused}
+}
+export async function undoEdits(root:string,history:History,edits:Edit[],approve:Approve,guard:(name:string)=>void,restore:(e:Edit)=>Promise<void>){
+  const {active,unused}=await inspectUndo(root,edits,guard)
+  for(const e of unused)history.mark(e.session,e.id,'reverted')
   check(active.length,'没有可撤销的修改')
   const diff=active.map(e=>diffText({...e,before:e.after,after:e.before})).join('\n')
   const d=await approve({id:randomUUID(),kind:'undo',title:`撤销 ${active.length} 处修改`,detail:'仅回退本扩展写入的文件。终端命令和外部工具造成的变动不在此范围内。',diff})

@@ -343,6 +343,10 @@ test('terminal permission shows the command, refuses a request and approves a la
   const pending = { kind: 'command', id: 'cmd1', title: '运行终端命令', detail: 'npm test\n工作目录 demo' }
   await update({ phase: 'approval', pending })
   await page.getByText('npm test', { exact: false }).first().waitFor()
+  assert.equal(
+    await page.getByRole('button', { name: /Yes$/ }).evaluate((el) => getComputedStyle(el).backgroundColor),
+    'rgb(89, 104, 232)',
+  )
   await page.getByRole('button', { name: /No$/ }).click()
   await page.waitForFunction(() => sent.some((a) => a.type === 'decide'))
   await update({ phase: 'tool' })
@@ -523,6 +527,13 @@ test('multiple choices and a custom answer are submitted together exactly once',
     },
   })
   for (const label of ['中文', '英文', 'Other']) await page.getByText(label, { exact: true }).click()
+  assert.equal(
+    await page
+      .locator('[class*=checkboxChecked_]')
+      .first()
+      .evaluate((el) => getComputedStyle(el).backgroundColor),
+    'rgb(89, 104, 232)',
+  )
   await page.getByLabel('Type your answer…').fill('日语')
   assert.equal(await page.evaluate(() => sent.filter((a) => a.type === 'decide').length), 0)
   await page.getByText('Submit answers', { exact: true }).click()
@@ -558,17 +569,19 @@ async function openIndex(t) {
   await page.getByText('Saved work', { exact: true }).waitFor()
   return { page, update }
 }
-async function completeOperation(page, type, error) {
+async function completeOperation(page, type, error, result) {
   await page.waitForFunction((type) => sent.some((a) => a.type === type && a.panelRequest), type)
   return page.evaluate(
-    ({ type, error }) => {
+    ({ type, error, result }) => {
       const action = sent.findLast((a) => a.type === type)
       dispatchEvent(
-        new MessageEvent('message', { data: { type: 'panelResult', request: action.panelRequest, error } }),
+        new MessageEvent('message', {
+          data: { type: 'panelResult', request: action.panelRequest, error, result },
+        }),
       )
       return action
     },
-    { type, error },
+    { type, error, result },
   )
 }
 
@@ -700,3 +713,268 @@ test('Permissions shows session rules and revokes automatic reading on this sess
   await page.getByText('Deny (4)', { exact: true }).waitFor()
   assert.equal(await page.getByRole('button', { name: '撤销自动读取' }).count(), 0)
 })
+
+const sampleChat = {
+  trusted: true,
+  memory: 'saved memory',
+  estimated: 4096,
+  jobs: [],
+  models: [{ ...models[0], context: 65536 }],
+  project: {
+    rules: [],
+    hooks: [],
+    agents: [{ name: 'review', description: '审查' }],
+    commands: [],
+    skills: [],
+  },
+  rows: [
+    { role: 'user', id: 'u1', text: 'first question' },
+    { role: 'assistant', id: 'a1', text: 'first answer' },
+  ],
+}
+async function slash(page, command) {
+  const input = page.getByLabel('Message input', { exact: true })
+  await input.fill(command)
+  await input.press('Enter')
+}
+
+test('signed-in /login and menu switch account both invoke the host, including on a light theme', async (t) => {
+  const { page, update } = await panel(t, 320)
+  await page.evaluate(() => (document.body.className = 'vscode-light'))
+  await update({ ...sampleChat, profile: { user: { email: 'sample@example.invalid' } } })
+  await slash(page, '/login')
+  const login = page.getByRole('button', { name: '使用 Google 登录' })
+  await login.waitFor()
+  assert.doesNotMatch(
+    await page.locator('body').innerText(),
+    /Anthropic|Claude|Bedrock|Foundry|Vertex|Subscription|Console/i,
+  )
+  assert.equal(await login.evaluate((el) => getComputedStyle(el).color), 'rgb(255, 255, 255)')
+  assert.equal(await login.evaluate((el) => getComputedStyle(el).backgroundColor), 'rgb(89, 104, 232)')
+  await page.getByText('取消切换').click()
+  await page.getByTitle('Show command menu (/)').click()
+  await page.getByText('Switch account', { exact: true }).click()
+  await login.click()
+  assert.deepEqual(await page.evaluate(() => sent.filter((m) => ['login', 'send'].includes(m.type))), [
+    { session: 'one', type: 'login' },
+  ])
+})
+
+test('output style, command restrictions and context actions stay local', async (t) => {
+  const { page, update } = await panel(t, 320)
+  await update(sampleChat)
+  await slash(page, '/output-style')
+  await page.getByRole('button', { name: /简洁/ }).click()
+  await slash(page, '/sandbox')
+  await page.getByRole('button', { name: /禁止本会话/ }).click()
+  await page.keyboard.press('Escape')
+  await slash(page, '/context')
+  const meter = page.getByRole('progressbar')
+  assert.equal(await meter.getAttribute('value'), '4096')
+  await page.keyboard.press('Escape')
+  await slash(page, '/compact')
+  await page.waitForFunction(() => sent.some((m) => m.type === 'compact'))
+  assert.deepEqual(
+    await page.evaluate(() =>
+      sent.filter((m) => ['outputStyle', 'blockCommands', 'send', 'compact'].includes(m.type)),
+    ),
+    [
+      { type: 'outputStyle', session: 'one', value: 'concise' },
+      { type: 'blockCommands', session: 'one', value: true },
+      { type: 'compact', session: 'one' },
+    ],
+  )
+})
+
+test('local project memory editor saves the displayed revision and refreshes after the host confirms', async (t) => {
+  const { page, update } = await panel(t, 380)
+  await update(sampleChat)
+  await slash(page, '/memory')
+  await page.getByText('项目记忆', { exact: true }).click()
+  await page.getByText('Edit', { exact: true }).click()
+  const editor = page.locator('textarea:visible').first()
+  assert.equal(await editor.inputValue(), 'saved memory')
+  await editor.fill('new memory')
+  await page.getByText('Save', { exact: true }).click()
+  await page.waitForFunction(() => sent.some((m) => m.type === 'memorySave'))
+  await update({ ...sampleChat, memory: 'new memory' })
+  const saved = await completeOperation(page, 'memorySave')
+  assert.deepEqual([saved.session, saved.previous, saved.value], ['one', 'saved memory', 'new memory'])
+  await page.getByText('new memory', { exact: true }).waitFor()
+  assert.equal(await page.evaluate(() => sent.some((m) => ['memoryUse', 'send'].includes(m.type))), false)
+})
+
+test('side questions and exports receive the host result without creating a normal prompt', async (t) => {
+  const { page, update } = await panel(t, 400)
+  await update(sampleChat)
+  await slash(page, '/btw why')
+  const side = await completeOperation(page, 'side', undefined, 'side reply')
+  assert.equal(side.text, 'why')
+  await page.getByText('side reply', { exact: true }).first().waitFor()
+  await page.keyboard.press('Escape')
+  await slash(page, '/export')
+  await completeOperation(page, 'exportText', undefined, '# Transcript')
+  await page.getByRole('button', { name: 'Save to file' }).click()
+  await completeOperation(page, 'export')
+  assert.equal(await page.evaluate(() => sent.some((m) => m.type === 'send')), false)
+})
+
+test('/fork opens the host-created checkpoint once and waits for the new session before sending', async (t) => {
+  const { page, update } = await panel(t, 385)
+  await update(sampleChat)
+  const child = { ...initial.session, id: 'child', title: 'branch', updated: Date.now(), count: 2 }
+  await page.waitForFunction(() => sent.some((m) => m.type === 'history'))
+  await page.evaluate(
+    (item) =>
+      dispatchEvent(
+        new MessageEvent('message', {
+          data: {
+            type: 'history',
+            request: 'panel',
+            session: 'one',
+            token: sent.findLast((m) => m.type === 'history').token,
+            items: [item],
+          },
+        }),
+      ),
+    initial.session,
+  )
+  await slash(page, '/fork')
+  const fork = await completeOperation(page, 'forkSession', undefined, child)
+  assert.deepEqual([fork.id, fork.session], ['a1', 'one'])
+  await page.waitForFunction(() => sent.filter((m) => m.type === 'history').length === 2)
+  await page.evaluate(
+    (items) =>
+      dispatchEvent(
+        new MessageEvent('message', {
+          data: {
+            type: 'history',
+            request: 'panel',
+            session: 'one',
+            token: sent.findLast((m) => m.type === 'history').token,
+            items,
+          },
+        }),
+      ),
+    [child, initial.session],
+  )
+  await page.waitForFunction(() => sent.some((m) => m.type === 'load' && m.id === 'child'))
+  await update({ ...sampleChat, session: child })
+  await page.getByText('first answer', { exact: true }).waitFor()
+  await slash(page, 'next question')
+  await page.waitForFunction(() => sent.some((m) => m.type === 'send'))
+  assert.deepEqual(
+    await page.evaluate(() => sent.filter((m) => m.type === 'send').map((m) => [m.session, m.text])),
+    [['child', 'next question']],
+  )
+})
+
+test('local command arguments do not reach the model and agent prompts still work', async (t) => {
+  const { page, update } = await panel(t, 365)
+  await update({ ...sampleChat, models })
+  for (const text of ['/login hello', '/compact instructions']) {
+    await slash(page, text)
+    await page.getByText(/不接受参数/).waitFor()
+    await page.keyboard.press('Escape')
+  }
+  await slash(page, '/output-style concise')
+  await slash(page, '/effort high')
+  await slash(page, '/model model-1')
+  assert.deepEqual(
+    await page.evaluate(() =>
+      sent
+        .filter((m) => ['model', 'effort', 'outputStyle', 'send'].includes(m.type))
+        .map((m) => [m.type, m.value || m.effort || m.model]),
+    ),
+    [
+      ['outputStyle', 'concise'],
+      ['effort', 'high'],
+      ['model', 'cloud:model-1'],
+    ],
+  )
+  await slash(page, '/agent explain')
+  await page.waitForFunction(() => sent.some((m) => m.type === 'send'))
+  assert.deepEqual(await page.evaluate(() => sent.filter((m) => m.type === 'send').map((m) => m.text)), [
+    '/agent explain',
+  ])
+})
+
+test('compact replaces visible history and sends the next message to the summary branch', async (t) => {
+  const { page, update } = await panel(t, 370)
+  await update(sampleChat)
+  await slash(page, '/compact')
+  await page.waitForFunction(() => sent.some((m) => m.type === 'compact'))
+  await update({
+    ...sampleChat,
+    session: { ...initial.session, id: 'child', title: 'Compact story' },
+    rows: [{ role: 'assistant', text: 'new summary', id: 'abc' }],
+  })
+  await page.getByText('new summary', { exact: true }).waitFor()
+  assert.doesNotMatch(await page.locator('body').innerText(), /first question|first answer/)
+  await slash(page, 'continue')
+  await page.waitForFunction(() => sent.some((m) => m.type === 'send'))
+  assert.equal(await page.evaluate(() => sent.find((m) => m.type === 'send').session), 'child')
+})
+
+test('rewind previews a live message, then requests approval against that checkpoint only', async (t) => {
+  const { page, update } = await panel(t, 395)
+  await update({})
+  await slash(page, 'live question')
+  await page.waitForFunction(() => sent.some((m) => m.type === 'send'))
+  const id = await page.evaluate(() => sent.find((m) => m.type === 'send').messageId)
+  assert.match(id, /^[a-f0-9-]{36}$/)
+  const rows = [
+    { id, role: 'user', text: 'live question' },
+    { id: 'a1', role: 'assistant', text: 'done' },
+  ]
+  await update({ phase: 'thinking', rows: rows.slice(0, 1) })
+  await update({ rows })
+  await page.getByText('done', { exact: true }).waitFor()
+  await slash(page, '/rewind')
+  await page.getByText('live question', { exact: true }).last().click()
+  const req = await completeOperation(page, 'rewindFiles', undefined, {
+    canRewind: true,
+    filesChanged: ['example.ts'],
+    checkpoint: 'v1',
+    insertions: 2,
+    deletions: 3,
+  })
+  assert.deepEqual([req.session, req.id, req.dryRun], ['one', id, true])
+  await page.getByText('example.ts', { exact: true }).waitFor()
+  await page.getByRole('button', { name: /Code only/ }).click()
+  await page.getByRole('button', { name: /1Rewind/ }).click()
+  await page.waitForFunction(() => sent.some((m) => m.type === 'rewindFiles' && !m.dryRun))
+  const pending = {
+    kind: 'undo',
+    id: 'undo',
+    title: '撤销 1 处修改',
+    detail: '撤销文件更改',
+    diff: '-old\n+new',
+  }
+  await update({ rows, phase: 'approval', pending })
+  await page.getByRole('button', { name: /No$/ }).click()
+  await page.waitForFunction(() => sent.some((m) => m.type === 'decide' && !m.approved && m.id === 'undo'))
+  const apply = await completeOperation(page, 'rewindFiles', '已取消撤销')
+  assert.deepEqual([apply.id, apply.dryRun, apply.checkpoint], [id, false, 'v1'])
+  assert.equal(await page.evaluate(() => sent.some((m) => m.type === 'forkSession')), false)
+})
+
+for (const [theme, background, foreground] of [
+  ['dark', 'rgb(89, 104, 232)', 'rgb(244, 246, 255)'],
+  ['light', 'rgb(75, 89, 208)', 'rgb(255, 255, 255)'],
+])
+  test(`enabled send button uses the ${theme} theme palette`, async (t) => {
+    const { page, update } = await panel(t, 330)
+    await page.evaluate((theme) => (document.body.className = 'vscode-' + theme), theme)
+    await update(sampleChat)
+    await page.getByLabel('Message input', { exact: true }).fill('draft')
+    const button = page.getByRole('button', { name: 'Send message' })
+    await page.waitForFunction(() => document.querySelector('[aria-label="Send message"]:enabled'))
+    assert.deepEqual(
+      await button.evaluate((el) => [
+        getComputedStyle(el).backgroundColor,
+        getComputedStyle(el.querySelector('svg')).color,
+      ]),
+      [background, foreground],
+    )
+  })

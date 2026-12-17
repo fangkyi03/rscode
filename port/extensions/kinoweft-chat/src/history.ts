@@ -10,6 +10,16 @@ export function branch(s:Session,end=s.entries.length){
   copy.blockCommands=s.blockCommands;copy.outputStyle=s.outputStyle;copy.effort=s.effort;copy.parent=s.id;copy.title='分支 · '+(s.title||'新会话').replace(/^分支 · /,'');copy.group=s.group
   copy.entries=structuredClone(s.entries.slice(0,end));return copy
 }
+// The webview identifies an inclusive checkpoint by message UUID. Never split a tool batch.
+export function forkAt(s:Session,id:string,manual:boolean){
+  const index=s.entries.findIndex(e=>e.id===id)
+  check(index>=0,'找不到分支位置，请重新打开会话')
+  let end=index+1
+  while(end<s.entries.length&&s.entries[end].message.role==='tool')end++
+  const copy=branch(s,end)
+  if(manual&&copy.mode==='edits')copy.mode='agent'
+  return copy
+}
 export function summary(s:Session):Summary {
   return {outputStyle:s.outputStyle,blockCommands:s.blockCommands,id:s.id,title:s.title,updated:s.updated,model:s.model,mode:s.mode,archived:s.archived,parent:s.parent,pinned:s.pinned,group:s.group,count:s.entries.length}
 }

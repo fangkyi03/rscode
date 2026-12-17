@@ -20,7 +20,7 @@ export function SignIn({s,send,page}:Props){
     <button class="primary" disabled={!valid} onClick={submit}>继续</button></>}
     <button class="subtle" onClick={()=>send('cancelLogin',{attempt})}>取消登录</button>
   </>:<>
-    <p class="login-intro">{s.profile?`当前账号为 ${s.profile.user.email}。切换后，IDE 和终端将共用新账号。`:'使用 KinoWeft 账号登录，即可在编辑器和终端中继续对话。'}</p>
+    <p class="login-intro">{s.profile?`${s.profile.user.email?'当前账号为 '+s.profile.user.email+'。':''}切换后，IDE 和终端将共用新账号。`:'使用 KinoWeft 账号登录，即可在编辑器和终端中继续对话。'}</p>
     <h2>{s.profile?'切换账号':auth.stage==='expired'?'重新登录':'选择登录方式'}</h2>
     {auth.error&&<div class="warning" role="alert">{auth.error}</div>}
     <button class="primary" disabled={s.cliReady===false} onClick={()=>send('login')}>{local?'登录 KinoWeft':'使用 Google 登录'}</button>
@@ -38,4 +38,4 @@ export function Account({s,send,page}:Props){
  <button class="line" disabled={profile.wallet.checked_in} onClick={()=>send('checkin')}><CheckCheck/>{profile.wallet.checked_in?'今日已签到':'签到领积分'} · 连续 {profile.wallet.streak} 天</button>
  <button class="line" onClick={()=>send('usage')}><Clock3/>用量明细</button><button class="line" onClick={()=>send('dashboard',{page:'pricing'})}><ArrowUpRight/>查看价格与充值</button><button class="line" onClick={()=>send('dashboard')}><UserRound/>账户中心与设备管理</button><button class="line" onClick={()=>page('login')}><UserRoundPlus/>切换账号</button><button class="line" onClick={()=>page('logout')}><LogOut/>退出登录</button></section>
 }
-export function SignOut({s,send,page}:Props){return <main class="login-screen"><section><Skyline/><h2>退出登录？</h2><p>{s.profile?.user.email} 将在本机编辑器和 CLI 中退出。此账号的本地会话将保留。</p><button class="primary" onClick={()=>send('logout')}>确认退出</button><button class="subtle" onClick={()=>page()}>取消</button></section></main>}
+export function SignOut({s,send,page}:Props){return <main class="login-screen"><section><Skyline/><h2>退出登录？</h2><p>{s.profile?.user.email||'当前账号'} 将在本机编辑器和 CLI 中退出。此账号的本地会话将保留。</p><button class="primary" onClick={()=>send('logout')}>确认退出</button><button class="subtle" onClick={()=>page()}>取消</button></section></main>}

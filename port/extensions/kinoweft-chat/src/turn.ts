@@ -90,7 +90,11 @@ export function prepare(o:TurnOptions){
   check(!schemas.length||env?.jobs.available(),'未找到本地 KinoWeft CLI，请安装对应平台的扩展后再使用工具')
   const sys=system(p.mode,schemas.length?env:undefined)+(o.session.outputStyle==='concise'?'\nKeep answers concise. Lead with the conclusion and essential steps.':o.session.outputStyle==='explanatory'?'\nExplain your design decisions, tradeoffs and how to verify them.':'')
   const turn=env?.turn??randomUUID(),base={turn,mode:p.mode,effort:p.effort,model:modelKey(model),modelName:model.name}
-  const user:Entry={...base,id:randomUUID(),message:inputMessage(p,model),prompt:p.text.trim(),labels:p.retry?.labels??p.attachments.map(a=>a.label),time:Date.now()}
+  if(p.messageId!==undefined){
+    check(/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(p.messageId),'无效的消息编号')
+    check(!s.entries.some(e=>e.id===p.messageId),'该消息已发送')
+  }
+  const user:Entry={...base,id:p.messageId??randomUUID(),message:inputMessage(p,model),prompt:p.text.trim(),labels:p.retry?.labels??p.attachments.map(a=>a.label),time:Date.now()}
   const first=fit([...s.entries,user],model,sys,schemas)
   return {first,user,base,sys,schemas}
 }

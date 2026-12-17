@@ -498,3 +498,38 @@ test('long model IDs wrap beside the credit, context and selection indicators',a
  await page.getByRole('option').filter({hasText:models[1].name}).click()
  expect((await actions(page,'model')).at(-1)).toMatchObject({model:'cloud:catalog-1'})
 })
+
+test('local session controls work in the release Webview without sending commands to a model',async({page})=>{
+ await setup(page);const input=page.getByLabel('聊天输入框')
+ const command=async(text:string)=>{await input.fill(text);await input.press('Enter')}
+ await command('/output-style');await page.getByRole('button',{name:/简洁/}).click()
+ expect(await actions(page,'outputStyle')).toEqual([{type:'outputStyle',session:'s',value:'concise'}])
+ await command('/sandbox');const toggle=page.getByRole('button',{name:/禁止本会话/});await toggle.click()
+ expect(await actions(page,'blockCommands')).toEqual([{type:'blockCommands',session:'s',value:true}])
+ const session={...base.session,blockCommands:true,outputStyle:'concise' as const}
+ await state(page,{session,phase:'thinking'});await expect(page.getByRole('button',{name:/允许逐次确认/})).toBeDisabled()
+ await state(page,{session});await page.keyboard.press('Escape');await command('/hooks');await expect(page.getByRole('button',{name:/启用本会话 Hooks/})).toBeDisabled()
+ await page.keyboard.press('Escape');await command('/context');await expect(page.getByRole('progressbar')).toHaveAttribute('max','65536')
+ await page.keyboard.press('Escape');await command('/agents');await page.getByRole('button',{name:/review/}).click()
+ expect((await actions(page,'attach')).at(-1)).toMatchObject({kind:'agent',path:'review'})
+ expect(await actions(page,'send')).toHaveLength(0)
+})
+
+test('a newer memory snapshot cannot be overwritten by an older draft',async({page})=>{
+ await setup(page);await state(page,{memory:'old'})
+ const input=page.getByLabel('聊天输入框');await input.fill('/memory');await input.press('Enter')
+ const editor=page.getByLabel('项目记忆',{exact:true});await editor.fill('draft')
+ await state(page,{memory:'new'});await expect(editor).toHaveValue('draft');await expect(page.getByRole('button',{name:'保存记忆'})).toBeDisabled()
+ await page.getByText('加载最新记忆').click();await expect(editor).toHaveValue('new');await editor.fill('updated');await page.getByRole('button',{name:'保存记忆'}).click()
+ expect((await actions(page,'memorySave')).at(-1)).toMatchObject({value:'updated',previous:'new'})
+})
+
+test('management command arguments never become model prompts',async({page})=>{
+ await setup(page);const input=page.getByLabel('聊天输入框')
+ for(const text of ['/login sample','/compact instructions','/output-style concise','/effort high','/model catalog-1']){await input.fill(text);await input.press('Enter')}
+ expect(await actions(page,'send')).toHaveLength(0)
+ expect((await actions(page,'outputStyle'))[0].value).toBe('concise')
+ expect((await actions(page,'effort'))[0].effort).toBe('high')
+ expect((await actions(page,'model'))[0].model).toBe('cloud:catalog-1')
+ await input.fill('/notes release');await input.press('Enter');expect((await actions(page,'send'))[0].text).toBe('/notes release')
+})

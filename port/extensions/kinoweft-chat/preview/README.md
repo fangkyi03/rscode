@@ -4,6 +4,8 @@
 
 在扩展目录执行 `npm ci`。macOS 上准备好 `native/target/KinoWeft.app` 并启动本地后台后，运行 `npm run start:local`。可以用 `npm run start:local -- /path/to/project` 指定打开的工作区。
 
+启动脚本以 `native/target/KinoWeft.app` 为模板，在 `~/.kinoweft-preview/runtime/` 下为当前构建目录维护一份预览副本，避免从桌面目录加载扩展宿主脚本时超时。脚本会等待聊天扩展打开会话数据库。
+
 重复启动相同构建且未指定工作区时，脚本会激活已有预览。更换构建或指定工作区时，脚本先校验新包和签名，再请求本项目的旧预览正常退出，确认退出后才替换应用并启动。取消退出、保存提示未处理或另一个启动任务仍在运行时，本次启动会停止。脚本不会强制退出或关闭其他安装目录的应用。`PREVIEW_INSTALL_ONLY=1` 只更新应用包，不退出或启动预览。
 
 构建默认读取 `~/.kiro/extensions/anthropic.claude-code-2.1.348-<平台>-<架构>/webview` 或本地同版本缓存。也可将 `KINOWEFT_LOCAL_WEBVIEW` 指向已安装的同版本 `webview` 目录。所有脚本、字体和样式一起校验。校验失败时保留上一次成功的构建并终止启动。

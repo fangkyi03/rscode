@@ -2,7 +2,7 @@ import {EditReview} from './review.ts'
 import {randomUUID} from 'node:crypto'
 import {check,err,modelKey,type Prompt,type SideExchange,type Attachment,type Model,type Session,type Approval,type Phase,type Change,type Decision,type Edit,type Todo,type RewindAction,type PlanReview,required} from './types.ts'
 import {fit,prepare,runTurn,type TurnOptions} from './turn.ts'
-import {change,undoEdits,type Approve} from './files.ts'
+import {change,inspectUndo,undoEdits,type Approve} from './files.ts'
 import type {History} from './history.ts'
 import type {Environment} from './tools.ts'
 import type {Jobs} from './processes.ts'
@@ -179,6 +179,35 @@ export class Conversation {
       return this.submit(prompt)
     }catch(e){s.plan=plan;s.mode=mode;throw e}
   }
+  private editsFrom(turn:string){
+    const s=this.session,start=s.entries.findIndex(e=>e.turn===turn)
+    check(start>=0,'找不到目标消息')
+    const turns=new Set(s.entries.slice(start).map(e=>e.turn))
+    return this.svc.history.edits(s.id).filter(e=>e.state!=='reverted'&&turns.has(e.turn))
+  }
+  async rewindFiles(id:string,checkpoint?:string){
+    const s=this.session,user=s.entries.find(e=>e.id===id&&e.message.role==='user')
+    check(user,'找不到该提问')
+    check(!this.disposed&&!this.running&&!this.queue.length&&!s.archived&&!this.svc.jobs.list(s.id).some(j=>j.state==='running'),'请先完成会话任务')
+    const edits=this.editsFrom(user.turn)
+    const version=JSON.stringify([s.id,id,s.revision,edits.map(e=>[e.id,e.state])])
+    if(checkpoint!==undefined){
+      check(version===checkpoint,'检查点已变化，请重新预览')
+      check(await this.undo(undefined,user.turn),this.error||'已取消撤销')
+      return {canRewind:true}
+    }
+    const {active}=await inspectUndo(this.svc.root,edits,this.svc.guard)
+    const files=new Map<string,Edit>()
+    for(const e of active){
+      const latest=files.get(e.path)
+      files.set(e.path,latest?{...latest,before:e.before}:e)
+    }
+    let insertions=0,deletions=0
+    for(const e of files.values()){
+      const stats=change(e);insertions+=stats.removed;deletions+=stats.added
+    }
+    return {checkpoint:version,canRewind:files.size>0,filesChanged:[...files.keys()],insertions,deletions}
+  }
   async rewind(id:string,action:RewindAction){
     const s=this.session
     check(!this.disposed&&!this.running&&!this.queue.length&&!s.archived,'请先完成任务并清空队列')
@@ -194,10 +223,8 @@ export class Conversation {
   }
   async undo(editId?:string,turn?:string){
     check(!this.running,'请先等待当前任务完成');this.svc.guard()
-    const edits=this.svc.history.edits(this.session.id).filter(e=>e.state!=='reverted')
-    let chosen:Edit[]
-    if(turn){const start=this.session.entries.findIndex(e=>e.turn===turn);check(start>=0,'找不到目标消息');const turns=new Set(this.session.entries.slice(start).map(e=>e.turn));chosen=edits.filter(e=>turns.has(e.turn))}
-    else chosen=editId?edits.filter(e=>e.id===editId):edits.slice(0,1)
+    const edits=turn?this.editsFrom(turn):this.svc.history.edits(this.session.id).filter(e=>e.state!=='reverted')
+    const chosen=turn?edits:editId?edits.filter(e=>e.id===editId):edits.slice(0,1)
     const ctrl=new AbortController();this.controller=ctrl;this.phase='tool';this.activity='正在检查文件';this.error='';this.notify()
     try{await undoEdits(this.svc.root,this.svc.history,chosen,this.approve,file=>{ctrl.signal.throwIfAborted();this.svc.guard(file)},async e=>{
         await this.svc.jobs.invoke({root:this.svc.root,mode:'agent',session:this.session.id,signal:ctrl.signal,name:'restore',restore:true,args:{path:e.path,expected:e.after,value:e.before,mode:e.mode},notify:()=>this.notify(),confirm:async proposal=>{

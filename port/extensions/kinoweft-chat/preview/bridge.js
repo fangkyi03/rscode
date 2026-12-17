@@ -1,3 +1,4 @@
+import { commandWithArgs } from '../webview/local-command.ts'
 import { panels } from './panels.tsx'
 // Local integration with the installed Webview. The panel only exchanges messages with the extension host.
 ;(() => {
@@ -18,7 +19,7 @@ import { panels } from './panels.tsx'
     scope,
     launchCount = 0,
     switching
-  let lookup, stream
+  let lookup, stream, rewindPreview
   const choices = new Set()
   let candidates = new Set()
   const finishLookup = (items = []) => {
@@ -64,6 +65,37 @@ import { panels } from './panels.tsx'
   const ui = panels(action, (text) => call('insert_at_mention', { text }))
   window.addEventListener('kinoweft-panel', ({ detail }) => {
     if (state?.profile && !switching) ui.page(detail)
+  })
+  // Consume only recognized local commands. Let prompts and project commands follow the normal path.
+  window.addEventListener('kinoweft-command', (event) => {
+    if (
+      commandWithArgs(
+        event.detail,
+        state,
+        (type, data) => {
+          if (!switching && state.profile) action(type, data)
+        },
+        (message) => {
+          ui.page('commandError')
+          ui.notify(message)
+        },
+      )
+    ) {
+      event.preventDefault()
+      return
+    }
+    const match =
+      /^\/(context|compact|agents|agent|edits|output-style|sandbox|plugins|login|logout|account|help|tasks|hooks|mcp|usage|settings)$/.exec(
+        event.detail,
+      )
+    if (!match) return
+    event.preventDefault()
+    if (!state?.profile || switching) return
+    const command = match[1]
+    if (command === 'compact') return action('compact')
+    if (command === 'settings') return action('openSettings')
+    if (command === 'agent' || command === 'edits') return action('mode', { mode: command })
+    ui.page({ 'output-style': 'style', usage: 'account' }[command] || command)
   })
   const memoryPath = 'kinoweft-project-memory'
   let snapshot
@@ -260,6 +292,7 @@ import { panels } from './panels.tsx'
     streamEvent({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: delta } })
   }
   function init() {
+    rewindPreview = undefined
     stream = undefined
     resetChoices()
     const deferred = switching?.messages ?? []
@@ -561,7 +594,7 @@ import { panels } from './panels.tsx'
             body: `data:${block.source.media_type};base64,${block.source.data}`,
           })
       sending = true
-      action('send', { text, auto: state.automatic?.id, mentions: [...choices] })
+      action('send', { text, messageId: m.message.uuid, auto: state.automatic?.id, mentions: [...choices] })
       resetChoices()
       return
     }
@@ -782,6 +815,54 @@ import { panels } from './panels.tsx'
       case 'open_session_changes':
         action('changes')
         break
+      case 'open_plan': {
+        const plan = state.rows.findLast(
+          (row) => row.role === 'assistant' && row.mode === 'plan' && !row.partial && !row.calls?.length,
+        )
+        if (!plan || switching) return send({ opened: false })
+        return perform('planDocument', { id: plan.id }, (error) => send({ opened: !error, error }))
+      }
+      case 'rewind_code': {
+        const session = state.session.id,
+          id = r.userMessageId,
+          dryRun = r.dryRun === true
+        const previous = rewindPreview
+        if (
+          switching ||
+          m.channelId !== channel ||
+          !id ||
+          (!dryRun && (previous?.session !== session || previous.id !== id || !previous.checkpoint))
+        )
+          return send({ type: 'error', error: '请在当前会话重新预览回退范围' })
+        const preview = { session, id }
+        rewindPreview = dryRun ? preview : undefined
+        return perform(
+          'rewindFiles',
+          { id, dryRun, checkpoint: dryRun ? undefined : previous.checkpoint },
+          (error, result) => {
+            if (error || switching || state.session.id !== session || (dryRun && rewindPreview !== preview))
+              return send({ type: 'error', error: error || '回退预览已失效' })
+            const { checkpoint, ...summary } = result
+            if (dryRun && summary.canRewind) preview.checkpoint = checkpoint
+            send(summary)
+          },
+        )
+      }
+      case 'fork_conversation': {
+        const source = state.session.id
+        if (switching || source !== r.forkedFromSession || state.phase !== 'idle')
+          return send({ type: 'error', error: '请等待当前会话完成后再创建分支' })
+        return perform(
+          'forkSession',
+          { id: r.resumeSessionAt, manual: r.startsInManual === true },
+          (error, item) => {
+            if (error || !item?.id || state.session.id !== source || switching)
+              return send({ type: 'error', error: error || '会话已切换' })
+            history.unshift(item)
+            send({ sessionId: item.id })
+          },
+        )
+      }
       case 'export_conversation':
         return perform('exportText', {}, (error, result) =>
           send(error ? { error } : { text: result, defaultFilename: 'KinoWeft.md', saveAvailable: true }),
@@ -927,9 +1008,17 @@ import { panels } from './panels.tsx'
       history = m.items
       groups = m.groups || []
       for (const ready of waiters) ready()
-    } else if (m.type === 'snippet' || m.type === 'draft') call('insert_at_mention', { text: m.text })
+    } else if (
+      (m.type === 'snippet' || m.type === 'draft') &&
+      (!m.session || m.session === state.session.id) &&
+      !switching
+    )
+      call('insert_at_mention', { text: m.text })
     else if (m.type === 'screen' && ['login', 'logout', 'account'].includes(m.name))
       ui.page(state.profile ? m.name : 'login')
+    else if (m.type === 'shortcut' && m.action === 'lastMessage') call('focus_last_message')
+    else if (m.type === 'reference' && m.session === state.session.id && !switching)
+      call('insert_at_mention', { text: m.reference + ' ' })
     else if (m.type === 'screen' && m.name === 'settings') action('openSettings')
     else if (m.type === 'notify' && ui.active()) ui.notify(m.text)
     else if (m.type === 'notify' && channel) {

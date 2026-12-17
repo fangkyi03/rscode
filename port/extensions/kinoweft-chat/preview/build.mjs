@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { homedir } from 'node:os'
 import { join, sep } from 'node:path'
 import {
-  appendFileSync,
+  writeFileSync,
   cpSync,
   existsSync,
   lstatSync,
@@ -61,8 +61,19 @@ export async function buildPreview() {
     cpSync(source(), dist, { recursive: true })
     verify(dist)
     brand(dist)
-    appendFileSync(join(dist, 'index.css'), '\n' + readFileSync('preview/overrides.css', 'utf8'))
-    await build({entryPoints:['preview/bridge.js'],bundle:true,platform:'browser',format:'iife',jsx:'automatic',jsxImportSource:'preact',target:'es2022',outfile:join(dist,'bridge.js')})
+    const css = join(dist, 'index.css')
+    const styles = readFileSync(css, 'utf8').replaceAll('#d97757', '#7885ff').replaceAll('#c6613f', '#5968e8')
+    writeFileSync(css, styles + '\n' + readFileSync('preview/overrides.css', 'utf8'))
+    await build({
+      entryPoints: ['preview/bridge.js'],
+      bundle: true,
+      platform: 'browser',
+      format: 'iife',
+      jsx: 'automatic',
+      jsxImportSource: 'preact',
+      target: 'es2022',
+      outfile: join(dist, 'bridge.js'),
+    })
     await build({
       entryPoints: ['src/extension.ts'],
       bundle: true,

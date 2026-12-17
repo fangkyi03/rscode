@@ -191,3 +191,75 @@ test('clarification waits for explicit answers, normalizes choices and resumes t
  run.choose(id,{approved:true,note:'中文, 英文, 日语'});assert.throws(()=>run.choose(id,{approved:true,note:'重复'}),/已结束/)
  await task;assert.equal(requests.length,2);assert.equal(requests[1].messages.at(-1)?.role,'tool');assert.equal(requests[1].messages.at(-1)?.content,'中文, 英文, 日语')
 })
+
+test('session restrictions remove external calls, hooks and delegates even when an upstream requests them',async t=>{
+ const {run,session,services,requests,history}=setup(t,async()=>({text:'',calls:[{id:'blocked',name:'run_command',arguments:{program:'echo',args:['blocked']}}],truncated:false}))
+ services.configured=['mcp:test','plugin:test']
+ services.enhance=(_,env)=>{
+   env.agents=['review'];env.delegate=async()=>assert.fail('unexpected delegation')
+   env.hooks=[{event:'UserPromptSubmit',program:'echo',args:['blocked']}]
+ }
+ session.blockCommands=true;session.outputStyle='concise'
+ const task=run.submit(prompt('check restrictions'))
+ await until(()=>!!run.pending||requests.length>0)
+ assert.equal(run.pending,undefined);await task
+ assert.match(run.error,/不在当前模式/)
+ assert.equal(requests.length,1)
+ const names=requests[0].tools.map(tool=>tool.name)
+ assert.ok(names.includes('read_file'))
+ for(const name of ['mcp','plugin','delegate','run_command'])assert.ok(!names.includes(name))
+ assert.match(requests[0].messages[0].content,/Keep answers concise/)
+ assert.doesNotMatch(requests[0].messages[0].content,/mcp:test|plugin:test|Available subagents/)
+ const saved=history.load(session.id)
+ assert.equal(saved.blockCommands,true);assert.equal(saved.outputStyle,'concise')
+})
+
+test('fork checkpoints keep tool batches intact and inherit restrictions without mutating the source',async t=>{
+ const {forkAt}=await import('../src/history.ts')
+ const {run,session,history}=setup(t)
+ session.blockCommands=true;session.outputStyle='explanatory'
+ await run.submit(prompt('fork me','edits'))
+ const last=session.entries.at(-1)!
+ session.entries.push({...last,id:'tool',message:{role:'tool',name:'read_file',content:'ok'}},{...last,id:'later'})
+ const child=forkAt(session,last.id,true)
+ assert.equal(child.mode,'agent');assert.equal(session.mode,'edits');assert.equal(child.parent,session.id)
+ assert.equal(child.entries.at(-1)?.id,'tool');assert.equal(child.entries.length,3)
+ history.save(child);const copy=history.load(child.id)
+ assert.equal(copy.outputStyle,'explanatory');assert.equal(copy.blockCommands,true)
+ assert.throws(()=>forkAt(session,'stale',false),/找不到/)
+})
+
+test('memory updates use a matching snapshot and recover after conflicts',t=>{
+ const {root,history}=setup(t);const second=new History(root,'local');t.after(()=>second.close())
+ history.remember('old','');second.remember('new','old')
+ assert.throws(()=>history.remember('overwrite','old'),/其他|另一个窗口/)
+ assert.equal(history.memory(),'new');history.remember('','new');assert.equal(second.memory(),'')
+})
+
+test('a live message keeps its UUID and a rewind preview is read-only, scoped and conflict checked',async t=>{
+ let n=0
+ const {run,services,history,session,root}=setup(t,async()=>++n===1?edit('file.txt','one\ntwo\n'):result())
+ const file=join(root,'file.txt'),id=crypto.randomUUID()
+ writeFileSync(file,'old\n')
+ const task=run.submit({...prompt('change'),messageId:id})
+ await until(()=>!!run.pending);run.choose(run.pending!.id,{approved:true});await task
+ assert.equal(session.entries[0].id,id)
+ assert.throws(()=>run.submit({...prompt('repeat'),messageId:id}),/已发送/)
+ assert.throws(()=>run.submit({...prompt('invalid'),messageId:'bad'}),/无效/)
+ const journal=history.edits(session.id),preview=await run.rewindFiles(id)
+ assert.equal(preview.canRewind,true);assert.ok(preview.checkpoint)
+ assert.deepEqual(preview.filesChanged,['file.txt']);assert.equal(preview.deletions,2);assert.equal(preview.insertions,1)
+ assert.deepEqual(history.edits(session.id),journal);assert.equal(readFileSync(file,'utf8'),'one\ntwo\n');assert.equal(run.pending,undefined)
+ await assert.rejects(run.rewindFiles(session.entries[1].id),/提问/)
+ await assert.rejects(run.rewindFiles(id,'stale'),/检查点/)
+ const foreign=new Conversation(newSession(modelKey(model)),services)
+ await assert.rejects(foreign.rewindFiles(id,preview.checkpoint),/提问/);foreign.dispose()
+ writeFileSync(file,'external');await assert.rejects(run.rewindFiles(id),/已被修改/)
+ await assert.rejects(run.rewindFiles(id,preview.checkpoint),/已被修改/);assert.equal(readFileSync(file,'utf8'),'external')
+ writeFileSync(file,'one\ntwo\n')
+ const cancel=run.rewindFiles(id,preview.checkpoint);await until(()=>!!run.pending);run.choose(run.pending!.id,{approved:false});await assert.rejects(cancel,/取消/)
+ assert.deepEqual(history.edits(session.id),journal)
+ const restore=run.rewindFiles(id,preview.checkpoint);await until(()=>!!run.pending);run.choose(run.pending!.id,{approved:true});await restore
+ assert.equal(readFileSync(file,'utf8'),'old\n');assert.equal((await run.rewindFiles(id)).canRewind,false)
+ await assert.rejects(run.rewindFiles(id,preview.checkpoint),/检查点/)
+})

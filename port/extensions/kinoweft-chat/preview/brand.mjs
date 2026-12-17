@@ -50,6 +50,35 @@ export function brand(dir) {
     edits.push({ start: node.getStart(ast), end: node.end, text })
   }
   function visit(node) {
+    // Handle local slash commands before the composer consumes attachments or queues a model request.
+    if (
+      ts.isIfStatement(node) &&
+      node.expression.getText(ast) === 'Tn' &&
+      node.thenStatement.getText(ast).startsWith('{let pn=TVe(kt,')
+    ) {
+      const start = node.thenStatement.getStart(ast) + 1
+      edits.push({
+        start,
+        end: start,
+        text: `if(!window.dispatchEvent(new CustomEvent('kinoweft-command',{detail:kt,cancelable:true}))){Zo("");return;}`,
+      })
+    }
+    // All sign-in screens, including the original runtime's fallback, use the host login flow.
+    if (ts.isFunctionDeclaration(node) && node.body) {
+      const name = node.name?.text
+      if (name === 'BW' || name === 'Wfn')
+        return replace(
+          node.body,
+          `{O(()=>{window.dispatchEvent(new CustomEvent('kinoweft-panel',{detail:'login'}))},[]);return null}`,
+        )
+      if (name === 'dtn') return replace(node.body, '{return null}')
+    }
+    if (ts.isStringLiteral(node) && node.text.includes('Claude Code: New Look'))
+      return replace(
+        node,
+        JSON.stringify('请重新加载 KinoWeft 窗口。如果问题仍然存在，请通过帮助菜单报告问题。'),
+      )
+
     if (
       ts.isCaseClause(node) &&
       ts.isStringLiteral(node.expression) &&
@@ -182,6 +211,9 @@ export function brand(dir) {
     last = e.end
   }
   out += src.slice(last)
+  assert.ok(!out.includes('Claude Code: New Look') && !out.includes('How do you want to sign in?'))
+  assert.ok(out.includes('kinoweft-command'))
+  out = out.replace('fN="#c6613f"', 'fN="#5968e8"')
   out = out.replace('ep="#d97757",Jln="#be684d",y0="#20110a"', 'ep="#7885ff",Jln="#b996ff",y0="#142058"')
   assert.ok(out.includes('Ask KinoWeft to edit') && out.includes('launch_claude'))
   writeFileSync(file, out)
