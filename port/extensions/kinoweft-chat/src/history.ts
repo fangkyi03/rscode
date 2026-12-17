@@ -103,6 +103,18 @@ export class History {
   }
   close(){this.db.close()}
   save(s:Session){this.commit([s])}
+  // Bookmarks never change the conversation's activity date or the stored message payload.
+  bookmark(s:Session,id:string,value?:boolean){
+    const entry=s.entries.find(e=>e.id===id)
+    check(entry?.message.role==='assistant'&&!entry.partial&&entry.message.content,'只能收藏已完成的回复')
+    const enabled=value??!entry.bookmark
+    if(enabled===!!entry.bookmark)return
+    const ids=s.entries.filter(e=>e===entry?enabled:e.bookmark).map(e=>e.id)
+    const changed=this.db.prepare(`UPDATE sessions SET meta=json_set(meta,'$.bookmarks',json(?)),revision=revision+1
+      WHERE scope=? AND id=? AND revision=?`).run(JSON.stringify(ids),this.scope,s.id,s.revision)
+    check(changed.changes===1,'会话已变化，请刷新后重新收藏')
+    entry.bookmark=enabled;s.revision++
+  }
   // Saving a replacement and archiving the old conversation must either both succeed or both fail.
   rewind(s:Session,end:number,replace:boolean){
     const next=branch(s,end)
@@ -243,4 +255,15 @@ export function adjacentPrompt(entries:Entry[],from:string,step:1|-1){
 export function messagePage(entries:Entry[],at=entries.length){
  const start=Math.max(0,Math.min(entries.length-60,at-24)),end=start+60
  return {rows:entries.slice(start,end).map(row),earlier:start>0,later:end<entries.length}
+}
+
+export function sessionBookmarks(s:Session){
+  return s.entries.filter(e=>e.bookmark&&e.message.role==='assistant'&&!e.partial&&e.message.content)
+    .map(e=>({uuid:e.id,writtenAt:e.time,addedAt:e.time}))
+}
+export function bookmarkedResponses(s:Session,ids:unknown){
+  check(Array.isArray(ids)&&ids.length<=1000&&ids.every(id=>typeof id==='string'&&id.length<=128),'无效的书签列表')
+  const requested=new Set(ids)
+  return Object.fromEntries(s.entries.filter(e=>requested.has(e.id)&&e.bookmark&&e.message.role==='assistant'&&!e.partial)
+    .map(e=>[e.id,e.message.content]))
 }

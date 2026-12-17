@@ -208,6 +208,7 @@ import { panels } from './panels.tsx'
     platform: 'darwin',
     preferredLocation: state.isTab ? 'panel' : 'sidebar',
     initialPermissionMode: mode(),
+    bookmarksSupported: true,
     focusViewEnabled: !!state.focusMode,
     contextUsageThreshold: state.contextUsageThreshold,
     spinnerVerbsConfig: state.spinnerVerbs,
@@ -724,6 +725,28 @@ import { panels } from './panels.tsx'
           const row = history.find((h) => h.id === r.sessionId)
           send({ session: row && listed(row) })
         })
+      case 'get_session_bookmarks':
+      case 'update_session_bookmark':
+      case 'get_bookmarked_responses': {
+        const session = state.session.id
+        if (switching || r.sessionId !== session) return send({ type: 'error', error: '会话已切换' })
+        const texts = type === 'get_bookmarked_responses'
+        const write = type === 'update_session_bookmark'
+        return perform(texts ? 'bookmarkedResponses' : write ? 'bookmark' : 'bookmarks',
+          texts ? { ids: r.uuids } : write ? { id: r.uuid, value: r.bookmark !== undefined } : {},
+          (error, result) => {
+            if (error || switching || session !== state.session.id)
+              return send({ type: 'error', error: error || '会话已切换' })
+            send(texts ? { texts: result } : { bookmarks: result })
+          })
+      }
+      case 'open_url':
+        if (r.signIn) ui.page('login')
+        else action('link', { url: r.url })
+        break
+      case 'open_user_settings_file':
+        action('openSettingsJson')
+        break
       case 'get_session_groups':
         return listIndex(() => send({ groups }))
       case 'set_session_unread':

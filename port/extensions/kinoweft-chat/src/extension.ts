@@ -12,7 +12,7 @@ import {definitionAttachment,emptyProject,projectRule,type Catalog} from './proj
 import {Gateway,type LoginHandle} from './auth.ts'
 import {DeviceBridge,LoginError,watchLogin} from './credentials.ts'
 import type {AuthState} from './types.ts'
-import {History,branch,forkAt,compact,exportText,newSession,rewindPoints,previousQuestion,adjacentPrompt,messagePage,findMessages,scopeKey,summary} from './history.ts'
+import {History,sessionBookmarks,bookmarkedResponses,branch,forkAt,compact,exportText,newSession,rewindPoints,previousQuestion,adjacentPrompt,messagePage,findMessages,scopeKey,summary} from './history.ts'
 import {referenceName,hasReference} from './references.ts'
 import {Network} from './protocol.ts'
 import {Editor,chip,setting} from './editor.ts'
@@ -790,7 +790,12 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
         f.at=at>=s.entries.length-36?undefined:at;this.push(f)
         this.post(f,{type:'locate',session:s.id,id:target?.id??(m.type==='latest'?'':s.entries[m.type==='earlier'?start:start+59]?.id)});break
       }
-      case 'bookmark':{const e=item();e.bookmark=!e.bookmark;r.save();break}
+      case 'bookmarks':return sessionBookmarks(s)
+      case 'bookmarkedResponses':return bookmarkedResponses(s,m.ids)
+      case 'bookmark':{
+        this.history.bookmark(s,id,typeof m.value==='boolean'?m.value:undefined)
+        r.notify();return sessionBookmarks(s)
+      }
       case 'copy':{const e=id?item():s.entries.findLast(e=>e.message.role==='assistant'&&e.message.content);check(e,'没有可复制的回复');await vscode.env.clipboard.writeText(e.prompt??e.message.content);this.tip(f,'已复制');break}
       case 'code':{const text=required(m.text,500000);if(m.op==='copy'){await vscode.env.clipboard.writeText(text);this.tip(f,'代码已复制')}else if(m.op==='new')await vscode.window.showTextDocument(await vscode.workspace.openTextDocument({content:text}));else if(m.op==='insert'){const editor=vscode.window.activeTextEditor;check(editor&&this.bridge.relative(editor.document.uri),'请先打开工作区中的文本文件');check(await editor.edit(b=>b.replace(editor.selection,text)),'无法插入代码')}break}
       case 'link':{const u=new URL(required(m.url,4096));check(u.protocol==='https:'&&!u.username&&!u.password,'仅支持 HTTPS 链接');if(await vscode.window.showInformationMessage(`在浏览器中打开 ${u.host}？`,{modal:true,detail:u.href},'打开')==='打开')await vscode.env.openExternal(vscode.Uri.parse(u.href));break}
@@ -816,6 +821,7 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
         else next.submit({text:user.prompt??user.message.content,attachments:[],mode:s.mode,model:s.model,effort:s.effort,retry:user});break
       }
       case 'exportText':return exportText(s)
+      case 'openSettingsJson':await vscode.commands.executeCommand('workbench.action.openSettingsJson');break
       case 'openSettings':await this.openSettings();break
       case 'problemReport':await this.bridge.markdown('KinoWeft 问题报告',`# KinoWeft ${this.ctx.extension.packageJSON.version} · ${process.platform} ${process.arch}\n\n## 操作步骤\n\n## 实际结果\n\n## 预期结果`);break
       case 'terminalChat':{

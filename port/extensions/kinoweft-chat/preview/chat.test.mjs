@@ -1096,3 +1096,19 @@ test('live native transcript width updates the composer without resetting input'
     assert.match(await input.innerText(), /保留草稿/)
   }
 })
+
+test('bookmark button saves and removes the selected assistant reply without a new turn',async t=>{
+  const {page,update}=await panel(t,420)
+  await update(sampleChat)
+  await page.getByText('first answer',{exact:true}).hover()
+  const add=page.getByRole('button',{name:'Bookmark response',exact:true})
+  await add.click()
+  const action=await completeOperation(page,'bookmark',undefined,[{uuid:'a1',addedAt:123,writtenAt:100}])
+  assert.equal(action.id,'a1');assert.equal(action.session,'one');assert.equal(action.value,true)
+  await page.getByRole('button',{name:'Remove bookmark',exact:true}).click()
+  await page.waitForFunction(()=>sent.filter(m=>m.type==='bookmark').length===2)
+  const remove=await completeOperation(page,'bookmark',undefined,[])
+  assert.equal(remove.id,'a1');assert.equal(remove.value,false)
+  await add.waitFor()
+  assert.equal(await page.evaluate(()=>sent.some(m=>m.type==='send')),false)
+})

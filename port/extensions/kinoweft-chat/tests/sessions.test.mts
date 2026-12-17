@@ -106,3 +106,22 @@ test('picker index covers older conversations, archived members and empty groups
  assert.deepEqual(index.groups.map(g=>[g.name,g.sessionIds]),[['Saved',[items[1].id,past.id]],['Empty',[]]])
  assert.ok(!JSON.stringify(index).includes('private content'));assert.deepEqual(sessionIndex(other.search(),other.search('',true),other.groups()),{items:[],groups:[]})
 })
+
+test('bookmark writes are idempotent, scoped, revision checked and preserve recent order',async t=>{
+ const {db,other,items:[s]}=fixture(t)
+ const {sessionBookmarks,bookmarkedResponses}=await import('../src/history.ts')
+ for(const role of ['assistant','user','tool'] as const)s.entries.push({id:role,time:120,mode:'agent',model:'x',modelName:'X',turn:'one',message:{role,content:role==='assistant'?'actual response':'secret'}})
+ db.save(s);const stale=db.load(s.id),updated=s.updated
+ db.bookmark(s,'assistant',true);const version=s.revision
+ db.bookmark(s,'assistant',true);assert.equal(s.revision,version)
+ const loaded=db.load(s.id)
+ assert.equal(loaded.updated,updated)
+ assert.deepEqual(sessionBookmarks(loaded),[{uuid:'assistant',writtenAt:120,addedAt:120}])
+ assert.deepEqual(bookmarkedResponses(loaded,['user','assistant','tool']),{assistant:'actual response'})
+ assert.throws(()=>db.bookmark(stale,'assistant',true),/会话已变化/)
+ assert.equal(stale.entries[0].bookmark,false)
+ assert.throws(()=>other.bookmark(s,'assistant',false))
+ for(const id of ['tool','user','missing'])assert.throws(()=>db.bookmark(s,id,true))
+ db.bookmark(s,'assistant',false);assert.deepEqual(sessionBookmarks(db.load(s.id)),[])
+ assert.deepEqual(bookmarkedResponses(s,['assistant']),{})
+})
