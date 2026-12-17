@@ -226,3 +226,21 @@ test('a prompt sent during history loading only reaches the new conversation', a
   )
   assert.doesNotMatch(await page.locator('body').innerText(), /unrelated previous reply/)
 })
+
+test('model menu follows server order and refreshes without losing the draft', async (t) => {
+  const { page, update } = await panel(t, 410)
+  const input = page.getByLabel('Message input', { exact: true })
+  const menu = page.getByTitle('Switch model')
+  const names = async () => page.getByText(/^(GPT Test|Claude Sonnet|Gemini Test)$/).evaluateAll(nodes =>
+    nodes.filter(node => !node.closest('[title="Switch model"]')).map(node => node.textContent))
+  await update({})
+  await input.fill('keep this draft')
+  await menu.click()
+  await page.getByText('Claude Sonnet', { exact: true }).waitFor()
+  assert.deepEqual(await names(), models.map(m => m.name))
+  await update({ models: [models[0], models[2]], catalogVersion: 2 })
+  await page.getByText('Claude Sonnet', { exact: true }).waitFor({ state: 'hidden' })
+  assert.deepEqual(await names(), ['GPT Test', 'Gemini Test'])
+  await page.keyboard.press('Escape')
+  assert.equal(await input.innerText(), 'keep this draft')
+})

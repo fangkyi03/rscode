@@ -40,7 +40,7 @@ export type AuthState={stage:'restoring'|'signedOut'|'opening'|'waiting'|'exchan
 export type PublicState={
   scrollToBottomOnSend?:boolean;contextUsageThreshold?:number;showMessageTimestamps?:boolean;pinPrompt?:boolean;earlier?:boolean;later?:boolean;useCtrlEnterToSend?:boolean;escapeStopsGeneration?:boolean;enableNewConversationShortcut?:boolean;enableReopenClosedSessionShortcut?:boolean;
   auth?:AuthState;localLogin?:boolean;
-  scope:string;workspace:string;trusted:boolean;profile?:Profile;models:Model[];loading?:boolean;authBusy?:boolean;
+  scope:string;workspace:string;trusted:boolean;profile?:Profile;models:Model[];catalogVersion?:number;loading?:boolean;authBusy?:boolean;
   session:Summary;effort:Effort;rows:Row[];total:number;phase:Phase;activity?:string;plan?:PlanReview;queuePaused?:boolean;queue:{id:string;text:string;labels:string[];model?:string;mode?:Mode;effort?:Effort}[];changes:Change[];pending?:Approval;
   attachments:Chip[];automatic?:Chip;usage?:SessionUsage;estimated:number;error?:string;notice?:string;recent:Summary[];jobs:Job[];toolNames:string[];skillNames:string[];
   project?:ProjectInfo;memory?:string;usingMemory?:boolean;rules?:string[];todos?:Todo[];hookEnabled?:boolean;cliReady?:boolean;sideThread?:SideExchange[];stream?:string;streamModel?:string;isTab:boolean;focusMode:boolean;attachOpenFile:boolean;attachSelection:boolean;readApproved:boolean;cloudError?:string;

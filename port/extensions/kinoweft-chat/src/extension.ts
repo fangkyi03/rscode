@@ -38,6 +38,7 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
   models:Model[]=[];skills:string[]=[];configured:string[]=[];profile?:Profile;cloudError='';loading=true;login?:AbortController
   private auth:AuthState={stage:'restoring'};private handleLogin?:LoginHandle;private watching?:vscode.Disposable;private checking=false
   private cliReady=false;private disposed=false;private sidebar?:Frame;private frames=new Set<Frame>();private active=new Map<string,Conversation>();private waiting:((f:Frame)=>void)[]=[]
+  private catalogVersion=0
   private tree?:SessionTree;private currentId=''
   private remembered='';private recentClose?:{kind:'chat'|'file';id?:string};private focusMode=false;private refreshId=0;private generation=0;private init:Promise<void>;private lifetime=new AbortController();private status:vscode.StatusBarItem
   constructor(ctx:vscode.ExtensionContext){
@@ -89,7 +90,9 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
     this.checking=true
     try{
       const changed=await this.transport.gateway.changed()
-      if(gen===this.generation&&!this.login&&!this.disposed&&(changed||this.auth.stage==='offline'))await this.changeScope(false)
+      if(gen!==this.generation||this.login||this.disposed)return
+      if(changed||this.auth.stage==='offline')await this.changeScope(false)
+      else if(this.profile&&!this.loading&&this.frames.size)await this.refreshCatalog()
     }catch(e){if(gen===this.generation&&!this.disposed){this.cloudError=err(e);this.broadcast()}}
     finally{this.checking=false}
   }
@@ -155,6 +158,14 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
     if(!current())return
     this.remembered=this.ctx.workspaceState.get(this.last(),'');void this.refresh()
   }
+  // Returning from the admin console only needs a catalog fetch. Do not rescan
+  // the workspace or replace a working list on a transient network failure.
+  private async refreshCatalog(){
+    const id=++this.refreshId,models=await this.transport.gateway.models()
+    if(id!==this.refreshId||this.disposed)return
+    if(!this.cloudError&&JSON.stringify(models)===JSON.stringify(this.models))return
+    this.cloudError='';this.models=models;this.updateCatalog()
+  }
   private async refresh(){
     const id=++this.refreshId;this.loading=true;this.broadcast()
     const [cloud,extra]=await Promise.allSettled([this.transport.gateway.models(!this.profile),this.bridge.discover()])
@@ -163,6 +174,10 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
     this.models=cloud.status==='fulfilled'?cloud.value:[]
     if(extra.status==='fulfilled'){this.project=extra.value.project;this.skills=this.project.info.skills.filter(d=>!d.userOnly).map(d=>d.name);this.configured=extra.value.configured}
     this.loading=false
+    this.updateCatalog()
+  }
+  private updateCatalog(){
+    this.catalogVersion++
     for(const r of this.active.values()){
       const s=r.session
       if(!r.running&&(!s.model||(!s.revision&&!r.model)))s.model=this.defaultModel()
@@ -198,7 +213,7 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
   private push(f:Frame){
     if(!f.ready||f.gone||this.disposed)return
     const r=f.run,s=r.session,auto=this.automatic(r),latest=s.entries.findLast(e=>e.usage)?.usage
-    const state:PublicState={auth:this.auth,localLogin:this.transport.gateway.localLogin,project:this.project.info,memory:this.trusted?this.memory:'',usingMemory:r.usingMemory,rules:r.rules.map(a=>a.label),todos:r.todos,hookEnabled:r.hookEnabled,cliReady:this.cliReady,scope:this.history.scope,workspace:path.basename(this.root),trusted:this.trusted,models:this.models,loading:this.loading,authBusy:!!this.login,profile:this.profile,session:summary(s),effort:s.effort,...messagePage(s.entries,f.at),scrollToBottomOnSend:setting('scrollToBottomOnSend',true),contextUsageThreshold:setting('contextUsageThreshold',50),showMessageTimestamps:setting('showMessageTimestamps',true),pinPrompt:setting('pinPrompt',true),useCtrlEnterToSend:setting('useCtrlEnterToSend',false),escapeStopsGeneration:setting('escapeStopsGeneration',true),enableNewConversationShortcut:setting('enableNewConversationShortcut',false),enableReopenClosedSessionShortcut:setting('enableReopenClosedSessionShortcut',true),total:s.entries.length,activity:r.activity,phase:r.phase,stream:r.stream,streamModel:r.streamModel,changes:r.changes,pending:r.pending?{...r.pending,proposal:undefined}:undefined,plan:r.session.plan,queuePaused:r.queuePaused,queue:r.queue.map(q=>({id:q.id,text:q.prompt.text,mode:q.prompt.mode,model:q.prompt.model,effort:q.prompt.effort,labels:q.prompt.attachments.map(a=>a.label)})),automatic:auto?chip(auto):undefined,attachments:r.attachments.map(chip),usage:sessionUsage(s.entries),estimated:latest?latest.input_tokens+latest.output_tokens:estimate(r.stream),error:r.error,notice:r.notice,recent:!s.entries.length&&this.profile?this.history.search('',false,0,6).map(m=>({...m,running:this.active.get(m.id)?.running,pending:!!(this.active.get(m.id)?.pending||this.active.get(m.id)?.session.plan||m.pending)})):[],jobs:[...this.delegation.list(s.id),...this.jobs.list(s.id)],toolNames:this.configured,skillNames:this.project.info.skills.map(v=>v.name),sideThread:r.sideThread,isTab:!!f.panel,focusMode:this.focusMode,attachOpenFile:setting('attachOpenFile',true),attachSelection:setting('attachSelection',true),readApproved:r.readApproved,cloudError:this.cloudError}
+    const state:PublicState={auth:this.auth,localLogin:this.transport.gateway.localLogin,project:this.project.info,memory:this.trusted?this.memory:'',usingMemory:r.usingMemory,rules:r.rules.map(a=>a.label),todos:r.todos,hookEnabled:r.hookEnabled,cliReady:this.cliReady,scope:this.history.scope,workspace:path.basename(this.root),trusted:this.trusted,models:this.models,catalogVersion:this.catalogVersion,loading:this.loading,authBusy:!!this.login,profile:this.profile,session:summary(s),effort:s.effort,...messagePage(s.entries,f.at),scrollToBottomOnSend:setting('scrollToBottomOnSend',true),contextUsageThreshold:setting('contextUsageThreshold',50),showMessageTimestamps:setting('showMessageTimestamps',true),pinPrompt:setting('pinPrompt',true),useCtrlEnterToSend:setting('useCtrlEnterToSend',false),escapeStopsGeneration:setting('escapeStopsGeneration',true),enableNewConversationShortcut:setting('enableNewConversationShortcut',false),enableReopenClosedSessionShortcut:setting('enableReopenClosedSessionShortcut',true),total:s.entries.length,activity:r.activity,phase:r.phase,stream:r.stream,streamModel:r.streamModel,changes:r.changes,pending:r.pending?{...r.pending,proposal:undefined}:undefined,plan:r.session.plan,queuePaused:r.queuePaused,queue:r.queue.map(q=>({id:q.id,text:q.prompt.text,mode:q.prompt.mode,model:q.prompt.model,effort:q.prompt.effort,labels:q.prompt.attachments.map(a=>a.label)})),automatic:auto?chip(auto):undefined,attachments:r.attachments.map(chip),usage:sessionUsage(s.entries),estimated:latest?latest.input_tokens+latest.output_tokens:estimate(r.stream),error:r.error,notice:r.notice,recent:!s.entries.length&&this.profile?this.history.search('',false,0,6).map(m=>({...m,running:this.active.get(m.id)?.running,pending:!!(this.active.get(m.id)?.pending||this.active.get(m.id)?.session.plan||m.pending)})):[],jobs:[...this.delegation.list(s.id),...this.jobs.list(s.id)],toolNames:this.configured,skillNames:this.project.info.skills.map(v=>v.name),sideThread:r.sideThread,isTab:!!f.panel,focusMode:this.focusMode,attachOpenFile:setting('attachOpenFile',true),attachSelection:setting('attachSelection',true),readApproved:r.readApproved,cloudError:this.cloudError}
     if(f.panel)f.panel.title=s.title||'KinoWeft Chat'
     this.post(f,{type:'state',state})
   }

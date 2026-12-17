@@ -394,7 +394,8 @@
         load()
         return
       }
-      if (old?.session.model !== state.session.model) call('update_state', { state: config() })
+      if (old?.session.model !== state.session.model || old?.catalogVersion !== state.catalogVersion)
+        call('update_state', { state: config(), config: catalog() })
       if (old?.session.id !== state.session.id && channel) init()
       else sync()
     } else if (m.type === 'history' && m.request === 'panel') {
