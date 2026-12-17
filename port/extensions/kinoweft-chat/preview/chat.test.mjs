@@ -750,7 +750,7 @@ test('signed-in /login and menu switch account both invoke the host, including o
     /Anthropic|Claude|Bedrock|Foundry|Vertex|Subscription|Console/i,
   )
   assert.equal(await login.evaluate((el) => getComputedStyle(el).color), 'rgb(255, 255, 255)')
-  assert.equal(await login.evaluate((el) => getComputedStyle(el).backgroundColor), 'rgb(91, 92, 226)')
+  assert.equal(await login.evaluate((el) => getComputedStyle(el).backgroundColor), 'rgb(75, 80, 204)')
   await page.getByText('取消切换').click()
   await page.getByTitle('Show command menu (/)').click()
   await page.getByText('Switch account', { exact: true }).click()
