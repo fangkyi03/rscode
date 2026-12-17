@@ -9,7 +9,7 @@
 	"urlProtocol": "kinoweft",
 	"updateUrl": null,
 	"releaseNotesUrl": "https://github.com/fangkyi03/rscode/releases",
-	"release": 4,
+	"release": 5,
 	"extensionEnabledApiProposals": {
 		"mrleemurray.theme-2026": [
 			"css"
