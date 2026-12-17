@@ -11,7 +11,13 @@ const flavor=test?'.cache/test':local?'.cache/local':''
 const root=join(import.meta.dirname,flavor,'bin')
 const out=join(root,platform)
 const cargo=process.platform==='win32'?'cargo.exe':'cargo'
-execFileSync(cargo,['gc','build','--locked','-p','kinoweft_ai','--bin','kinoweft-cli',...(release?['--release']:[]),...(local?['--features','local-service']:test?['--features','test-transport']:[])],{cwd:native,stdio:'inherit'})
+// The upstream workspace commonly uses cargo-gc to keep its target directory
+// bounded. Release and CI environments may only provide the standard Cargo
+// binary, so use the workspace helper when available and transparently fall
+// back to `cargo build` when the gc subcommand is not installed.
+let cargoArgs=['gc','build']
+try{execFileSync(cargo,['gc','--version'],{cwd:native,stdio:'ignore'})}catch{cargoArgs=['build']}
+execFileSync(cargo,[...cargoArgs,'--locked','-p','kinoweft_ai','--bin','kinoweft-cli',...(release?['--release']:[]),...(local?['--features','local-service']:test?['--features','test-transport']:[])],{cwd:native,stdio:'inherit'})
 const input=join(process.env.CARGO_TARGET_DIR??join(native,'target'),release?'release':'debug',file)
 const version=execFileSync(input,['--version'],{encoding:'utf8'})
 if(!version.includes('stdio/1'))throw new Error('Incompatible KinoWeft CLI')
