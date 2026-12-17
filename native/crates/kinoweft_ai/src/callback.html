@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>{{title}} · KinoWeft</title>
+<script nonce="{{nonce}}">history.replaceState(null,'',location.pathname)</script>
+<style nonce="{{nonce}}">
+:root{color-scheme:light dark;--bg:#f4f6ff;--panel:#fff;--ink:#191d38;--muted:#555d79;--accent:#4852cc;--line:#dfe2f2;--glow:#dce3ff;--sky:#edf2ff;--cloud:#c6d3fb;--signal:#128773}
+@media(prefers-color-scheme:dark){:root{--bg:#101118;--panel:#191b26;--ink:#f3f4ff;--muted:#b0b6cf;--accent:#90ddff;--line:#33374c;--glow:#252951;--sky:#212744;--cloud:#354170;--signal:#62ebc5}}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;min-height:100svh;display:grid;place-items:center;padding:20px;background:radial-gradient(ellipse at 50% 42%,var(--glow),transparent 65%),var(--bg);color:var(--ink);font:15px/1.7 system-ui,'PingFang SC','Microsoft YaHei',sans-serif}
+main{width:min(440px,100%);background:var(--panel);border:1px solid var(--line);border-radius:22px;box-shadow:0 18px 70px #10163e12;text-align:center;overflow:hidden}
+header{display:flex;align-items:center;justify-content:center;gap:8px;font-weight:720;font-size:18px;letter-spacing:-.6px;padding:28px 0 0}
+.scene{background:linear-gradient(transparent,var(--sky));color:var(--accent);border-bottom:1px solid var(--line)}.scene svg{width:100%;display:block}
+section{padding:26px 22px 30px}h1{font-size:clamp(23px,5vw,28px);line-height:1.4;margin:0 0 10px;letter-spacing:-.5px}p{margin:0;text-wrap:balance;color:var(--muted)}
+small{display:block;margin-top:20px;font-size:13px;color:var(--muted)}
+.cancelled{--signal:var(--accent)}.invalid{--signal:#eb9156}
+@media(prefers-reduced-motion:no-preference){.bubble{animation:pop .35s ease-out both;transform-origin:139px 30px}@keyframes pop{from{opacity:0;transform:translateY(4px) scale(.75)}}}
+</style></head>
+<body class="{{status}}"><main>
+<header><svg aria-hidden="true" width="25" height="25" viewBox="0 0 32 32"><defs><linearGradient id="k" x2="1" y2="1"><stop stop-color="#62efff"/><stop offset=".55" stop-color="#645dff"/><stop offset="1" stop-color="#c687ff"/></linearGradient></defs><rect width="32" height="32" rx="8" fill="#090e26"/><path fill="url(#k)" d="M6 6h5v9l9-9h7L11 22v4H6zm9 14 4-4 9 10h-8z"/></svg>KinoWeft</header>
+<div class="scene"><svg aria-hidden="true" viewBox="0 0 220 76" shape-rendering="crispEdges" fill="currentColor">
+<path fill="var(--cloud)" d="M0 76V65h10v-4h12v4h8v4h17v5h20v-3h8v3h74v-4h20v-6h8v-3h14v4h13v-6h16v17zM0 38h12v-4h7v-5h14v5h8v4h7v3H0zm154 10h8v-4h11v4h8v3h-27z"/>
+<path d="M47 15h1v2h2v1h-2v2h-1v-2h-2v-1h2zM75 31h2v3h3v2h-3v3h-2v-3h-3v-2h3zM165 20h2v2h-2zM104 19h1v1h-1zM196 38h1v3h3v1h-3v3h-1v-3h-3v-1h3zM58 50h2v2h-2zM185 10h6v2h-5v3h-2v6h2v2h5v-1h2v3h-10v-2h-2v-3h-1v-5h2v-3h3z"/>
+<g transform="translate(86 44) scale(2)"><path fill="#6566ef" d="M4 0h3v1h2v2h6V1h2V0h3v5h1v6h-2v5h-5v-3h-4v3H5v-5H3V5h1z"/><path fill="#b18cff" d="M5 2h2v2H5zM17 2h2v2h-2zM1 7h2v4H1zM21 5h2v4h-2zM6 14h3v2H6zM15 14h3v2h-3z"/><path fill="#18204d" d="M6 5h12v1h1v5h-1v1H6v-1H5V6h1z"/><path fill="#6fe7ff" d="M8 7h2v3H8zM14 7h2v3h-2zM11 10h2v1h-2z"/></g>
+<g class="bubble"><path fill="var(--signal)" d="M128 15h22v2h3v19h-3v2h-15l-6 6v-6h-3V17h2z"/><path fill="none" stroke="var(--panel)" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.4" shape-rendering="geometricPrecision" d="{{symbol}}"/></g>
+</svg></div>
+<section><h1>{{title}}</h1><p>{{message}}</p><small>现在可以关闭此标签页。</small></section>
+</main></body></html>

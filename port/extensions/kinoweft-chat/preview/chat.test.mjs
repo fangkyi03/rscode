@@ -88,6 +88,28 @@ test('display copy keeps real project paths, storage keys and theme references i
   }
 })
 
+test('restoring login is automatic and Escape cancels just the current Google request', async (t) => {
+  const { page, update } = await panel(t, 270)
+  await update({ profile: null, auth: { stage: 'restoring' } })
+  await page.getByText('正在恢复登录…').waitFor()
+  assert.equal(await page.locator('.login-screen button').count(), 0)
+  const waiting = (attempt) =>
+    update({ profile: null, authBusy: true, auth: { stage: 'waiting', attempt, canCopy: true } })
+  await waiting('first')
+  const field = page.getByLabel('一次性授权码')
+  await field.fill('previous')
+  await waiting('second')
+  assert.equal(await field.inputValue(), '')
+  await field.press('Escape')
+  await field.press('Escape')
+  assert.deepEqual(await page.evaluate(() => sent.filter((m) => m.type === 'cancelLogin')), [
+    { type: 'cancelLogin', session: 'one', attempt: 'second' },
+  ])
+  await update({ profile: null, auth: { stage: 'signedOut' } })
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: '使用 Google 登录' }).waitFor()
+})
+
 test('Google sign-in stays in the KinoWeft host', async (t) => {
   const { page, update } = await panel(t, 340)
   await update({ profile: null })
@@ -752,6 +774,25 @@ async function slash(page, command) {
   await input.press('Enter')
 }
 
+test('typed /logout returns to Google sign-in without a document navigation', async (t) => {
+  const { page, update } = await panel(t, 320)
+  await update({ ...sampleChat, auth: { stage: 'signedIn' } })
+  const input = page.getByLabel('Message input', { exact: true })
+  await input.click()
+  await page.keyboard.type('/logout', { delay: 40 })
+  await page.keyboard.press('Enter')
+  await page.getByRole('button', { name: '确认退出' }).click()
+  assert.deepEqual(await page.evaluate(() => sent.filter(m => ['send','logout'].includes(m.type)).map(m => m.type)), ['logout'])
+  await update({ ...sampleChat, auth: { stage: 'signingOut' } })
+  await page.getByText('正在退出登录…').waitFor()
+  const guest = { profile: null, scope: 'guest', session: { ...initial.session, id: 'guest-session' } }
+  await update({ ...guest, auth: { stage: 'restoring' } })
+  await update({ ...guest, auth: { stage: 'signedOut' } })
+  await page.getByRole('button', { name: '使用 Google 登录' }).click()
+  assert.equal(await input.isVisible(), false)
+  assert.deepEqual(await page.evaluate(() => sent.at(-1)), { type: 'login', session: 'guest-session' })
+})
+
 test('signed-in /login and menu switch account both invoke the host, including on a light theme', async (t) => {
   const { page, update } = await panel(t, 320)
   await page.evaluate(() => (document.body.className = 'vscode-light'))
@@ -1014,4 +1055,29 @@ test('MCP and plugin panels use the current session and never submit a model tur
     {type:'inspectTool',session:'one',id:key},{type:'inspectTool',session:'one',id:key},
     {type:'toolEnabled',session:'one',id:key,value:false},{type:'toolEnabled',session:'one',id:'plugin:extra',value:false},
   ])
+})
+
+for (const width of [270, 390, 720]) test(`inline wallet and native settings stay accessible at ${width}px`,async t=>{
+  const {page,update}=await panel(t,width)
+  const profile={user:{email:'test@example.invalid'},wallet:{paid:3,free:0,streak:3,checked_in:false}}
+  await update({profile})
+  await page.getByRole('button',{name:'聊天设置',exact:true}).click()
+  await slash(page,'/settings')
+  await page.waitForFunction(()=>sent.filter(m=>m.type==='openSettings').length===2)
+  await page.getByLabel('剩余 0 积分',{exact:false}).click()
+  await page.getByText('免费积分',{exact:false}).waitFor()
+  await page.keyboard.press('Escape')
+  const claim=page.getByRole('button',{name:'签到领积分',exact:true})
+  await claim.click()
+  await update({profile,claiming:true})
+  assert.ok(await page.getByRole('button',{name:'领取中'}).isDisabled())
+  await update({profile:{...profile,wallet:{...profile.wallet,checked_in:true,free:120.25}}})
+  await page.getByLabel('剩余 120.25 积分',{exact:false}).waitFor()
+  const done=page.getByRole('button',{name:'今日已签到'})
+  assert.ok(await done.isDisabled())
+  for(const target of [done,page.getByTitle('Switch model'),page.locator('button[type=submit]').last()]){
+    const box=await target.boundingBox()
+    assert.ok(box && box.x>=0 && box.x+box.width<=width && box.width>12,JSON.stringify(box))
+  }
+  assert.deepEqual(await page.evaluate(()=>sent.filter(m=>['checkin','send'].includes(m.type)).map(m=>m.type)),['checkin'])
 })

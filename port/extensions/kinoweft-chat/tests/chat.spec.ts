@@ -7,14 +7,35 @@ const base:PublicState={scope:'scope',workspace:'sample',trusted:true,models,ses
 async function state(page:Page,patch:Partial<PublicState>={}){
  await page.evaluate(s=>window.dispatchEvent(new MessageEvent('message',{data:{type:'state',state:s}})),{...base,...patch})
 }
+async function quickSettings(page:Page){
+ await page.getByLabel('更多操作',{exact:true}).click()
+ await page.getByText('快捷偏好',{exact:true}).click()
+}
 async function actions(page:Page,type:string){return page.evaluate(type=>((window as any).out as Action[]).filter(m=>m.type===type),type)}
-async function setup(page:Page){
+async function setup(page:Page,saved?:{id:string;scope?:string;drafts:Record<string,string>}){
  await page.route('http://127.0.0.1:9898/mermaid.js',route=>route.fulfill({path:resolve(dist,'mermaid.js'),contentType:'text/javascript'}))
  await page.setContent('<!doctype html><html lang="zh-CN"><meta name="viewport" content="width=device-width, initial-scale=1"><body data-mermaid-src="http://127.0.0.1:9898/mermaid.js"><div id="app"></div></body></html>')
- await page.evaluate(()=>{const w=window as any;w.out=[];w.acquireVsCodeApi=()=>({getState:()=>w.saved,setState:(d:any)=>{w.saved=d},postMessage:(m:Action)=>w.out.push(m)})})
+ await page.evaluate(saved=>{const w=window as any;w.saved=saved;w.out=[];w.acquireVsCodeApi=()=>({getState:()=>w.saved,setState:(d:any)=>{w.saved=d},postMessage:(m:Action)=>w.out.push(m)})},saved)
  await page.addStyleTag({path:resolve(dist,'chat.css')});await page.addScriptTag({path:resolve(dist,'chat.js')})
- await expect.poll(async()=>(await actions(page,'ready')).length).toBe(1);await state(page);await expect(page.getByLabel('聊天输入框')).toBeVisible()
+ await expect.poll(async()=>(await actions(page,'ready')).length).toBe(1)
+ if(saved)await state(page,{profile:undefined,scope:'guest',auth:{stage:'restoring'}})
+ await state(page);await expect(page.getByLabel('聊天输入框')).toBeVisible()
 }
+test('drafts survive automatic login only in the same account and workspace',async({page})=>{
+ await setup(page,{id:'s',scope:base.scope,drafts:{s:'草稿',other:'另一条草稿'}})
+ const input=page.getByLabel('聊天输入框')
+ await expect(input).toHaveValue('草稿')
+ await expect(page.getByRole('img',{name:'KinoWeft'})).toBeVisible()
+ await expect(page.locator('.mascot path')).toHaveCount(4)
+ await state(page,{scope:'other-workspace'})
+ await expect(input).toHaveValue('')
+ expect(await page.evaluate(()=>(window as any).saved)).toEqual({id:'s',scope:'other-workspace',drafts:{s:''}})
+})
+for(const scope of ['other-account',undefined])test(`ignore saved drafts for ${scope??'unscoped legacy state'}`,async({page})=>{
+ await setup(page,{id:'s',scope,drafts:{s:'之前的账号'}})
+ await expect(page.getByLabel('聊天输入框')).toHaveValue('')
+ expect(await page.evaluate(()=>JSON.stringify((window as any).saved))).not.toContain('之前的账号')
+})
 for(const width of [270,320,390,680])test(`two-line command picker, keyboard navigation and icons at ${width}px`,async({page})=>{
  await page.setViewportSize({width,height:700});await setup(page);const input=page.getByLabel('聊天输入框');await input.fill('/')
  const first=page.getByRole('menuitem').first();await expect(first.locator('code')).toHaveText('/new');await expect(first.locator('small')).toHaveText('新建会话')
@@ -72,8 +93,7 @@ test('recent work opens in place and history search leaves the draft and compose
 })
 test('reopen closed session shortcut is enabled in settings by default and can be changed',async({page})=>{
  await setup(page)
- await page.getByLabel('聊天输入框').fill('/settings')
- await page.getByLabel('聊天输入框').press('Enter')
+ await quickSettings(page)
  const choice=page.getByLabel('按 Ctrl / ⌘ + Shift + T 恢复会话')
  await expect(choice).toBeChecked()
  await choice.uncheck()
@@ -329,7 +349,7 @@ test('message times follow local days, ignore partial replies and can be hidden 
  await state(page,{total:3,rows,showMessageTimestamps:false,pinPrompt:false})
  await expect(page.locator('[data-message-stamp],[data-date-divider]')).toHaveCount(0)
  await expect(page.locator('#entry-p')).toHaveCSS('position','relative')
- const t=page.getByLabel('聊天输入框');await t.fill('/settings');await t.press('Enter')
+ await quickSettings(page)
  await page.getByLabel('显示消息时间').check();expect((await actions(page,'setting')).at(-1)).toMatchObject({key:'showMessageTimestamps',value:true})
  await page.getByLabel('滚动时固定提问').check();expect((await actions(page,'setting')).at(-1)).toMatchObject({key:'pinPrompt',value:true})
 })
@@ -383,7 +403,7 @@ test('disabling scroll on send preserves the page being read through acceptance 
  expect(await actions(page,'latest')).toHaveLength(1)
 })
 test('the settings screen persists threshold edits, rejects out-of-range values and toggles scrolling',async({page})=>{
- await setup(page);const input=page.getByLabel('聊天输入框');await input.fill('/settings');await input.press('Enter')
+ await setup(page);await quickSettings(page)
  const threshold=page.getByRole('spinbutton');await expect(threshold).toHaveValue('50');await threshold.fill('101');await threshold.press('Enter');await expect(threshold).toHaveValue('50')
  expect(await actions(page,'setting')).toHaveLength(0);await threshold.fill('0');await threshold.press('Enter')
  expect((await actions(page,'setting')).at(-1)).toMatchObject({key:'contextUsageThreshold',value:0})
@@ -615,4 +635,17 @@ test('send, links and login keep their colors across live theme changes',async({
  await expect(page.locator('.skyline')).toHaveCSS('color','rgb(64, 85, 212)')
  await page.evaluate(()=>{document.body.className='vscode-high-contrast';document.body.style.setProperty('--vscode-button-background','#000000');document.body.style.setProperty('--vscode-button-foreground','#ffff00')})
  await expect(login).toHaveCSS('background-color','rgb(0, 0, 0)');await expect(login).toHaveCSS('color','rgb(255, 255, 0)')
+})
+
+test('gear and /settings request native preferences, wallet opens account and claims once',async({page})=>{
+ await setup(page)
+ await page.getByRole('button',{name:'聊天设置',exact:true}).click()
+ const input=page.getByLabel('聊天输入框');await input.fill('/settings');await input.press('Enter')
+ expect(await actions(page,'openSettings')).toHaveLength(2)
+ await page.getByLabel('剩余 1 积分',{exact:false}).click();await expect(page.getByText('user@example.org',{exact:true})).toBeVisible()
+ await page.getByLabel('返回聊天').click();await page.getByRole('button',{name:'签到领积分',exact:true}).click()
+ await state(page,{claiming:true});await expect(page.getByLabel('领取中')).toBeDisabled()
+ await state(page,{profile:{...base.profile!,wallet:{...base.profile!.wallet,checked_in:true,free:103}}})
+ await expect(page.getByLabel('剩余 103 积分',{exact:false})).toBeVisible();await expect(page.getByLabel('今日已签到')).toBeDisabled()
+ expect(await actions(page,'checkin')).toHaveLength(1);expect(await actions(page,'send')).toHaveLength(0)
 })

@@ -295,16 +295,21 @@ impl Gateway {
             match listener.accept() {
                 Ok((mut stream, peer)) if peer.ip().is_loopback() => {
                     let result = callback(&mut stream, port, &state).ok().flatten();
-                    let (status, text) = if matches!(result, Some(BrowserReply::Denied)) {
-                        ("200 OK", "已取消授权，可以关闭本页面。")
-                    } else if result.is_some() {
-                        ("200 OK", "已收到登录请求，请返回 KinoWeft。")
-                    } else {
-                        ("400 Bad Request", "登录回调无效，请返回 KinoWeft 重试。")
+                    let (status, kind, title, message, symbol) = match &result {
+                        Some(BrowserReply::Denied) => ("200 OK", "cancelled", "已取消登录", "如需继续，请在 KinoWeft 中重新登录。", "M135 22l9 9m0-9-9 9"),
+                        Some(BrowserReply::Code(_)) => ("200 OK", "success", "已收到授权", "请返回 KinoWeft 查看登录结果。", "M133 26l4 4 8-8"),
+                        None => ("400 Bad Request", "invalid", "授权链接无效", "请返回 KinoWeft，重新发起登录。", "M139 21v6m0 4v.2"),
                     };
+                    let nonce = random()?;
+                    let text = include_str!("callback.html")
+                        .replace("{{nonce}}", &nonce)
+                        .replace("{{status}}", kind)
+                        .replace("{{title}}", title)
+                        .replace("{{message}}", message)
+                        .replace("{{symbol}}", symbol);
                     let _ = write!(
                         stream,
-                        "HTTP/1.1 {status}\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{text}",
+                        "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{text}",
                         text.len()
                     );
                     match result {

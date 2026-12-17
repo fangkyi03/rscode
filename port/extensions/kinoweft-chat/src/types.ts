@@ -43,7 +43,7 @@ export type AuthState={stage:'restoring'|'signedOut'|'opening'|'waiting'|'exchan
 export type PublicState={
   permissionRules?:import('./permissions.ts').PermissionRule[];workspaceRoot?:string;
   scrollToBottomOnSend?:boolean;contextUsageThreshold?:number;showMessageTimestamps?:boolean;pinPrompt?:boolean;earlier?:boolean;later?:boolean;useCtrlEnterToSend?:boolean;escapeStopsGeneration?:boolean;enableNewConversationShortcut?:boolean;enableReopenClosedSessionShortcut?:boolean;
-  auth?:AuthState;localLogin?:boolean;
+  claiming?:boolean;auth?:AuthState;localLogin?:boolean;
   scope:string;workspace:string;trusted:boolean;profile?:Profile;models:Model[];catalogVersion?:number;loading?:boolean;authBusy?:boolean;
   session:Summary;effort:Effort;rows:Row[];total:number;phase:Phase;activity?:string;plan?:PlanReview;queuePaused?:boolean;queue:{id:string;text:string;labels:string[];model?:string;mode?:Mode;effort?:Effort}[];changes:Change[];pending?:Approval;
   attachments:Chip[];automatic?:Chip;usage?:SessionUsage;estimated:number;error?:string;notice?:string;recent:Summary[];jobs:Job[];toolNames:string[];toolCheck?:ToolCheck;skillNames:string[];

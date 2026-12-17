@@ -92,8 +92,8 @@ import { panels } from './panels.tsx'
     event.preventDefault()
     if (!state?.profile || switching) return
     const command = match[1]
-    if (command === 'compact') return action('compact')
     if (command === 'settings') return action('openSettings')
+    if (command === 'compact') return action('compact')
     if (command === 'agent' || command === 'edits') return action('mode', { mode: command })
     ui.page({ 'output-style': 'style', usage: 'account' }[command] || command)
   })
@@ -975,20 +975,22 @@ import { panels } from './panels.tsx'
       const old = state
       state = m.state
       if (loaded && state.scope !== scope) {
-        location.reload()
+        // The host replaces the old document. Never navigate a Webview to about:blank.
+        document.getElementById('root').style.display = 'none'
+        if (!state.profile) ui.update(state)
         return
       }
-      if (state.auth?.stage === 'restoring' && !loaded) return
       if (!state.profile && !loaded) document.getElementById('root').replaceChildren()
       ui.update(state)
-      if (!state.profile) return
+      if (!state.profile || state.auth?.stage === 'restoring') return
       if (switching?.target && state.session.id !== switching.target) return
       if (!loaded) {
         if (state.loading) return
         load()
         return
       }
-      if (old?.session.model !== state.session.model || old?.catalogVersion !== state.catalogVersion)
+      if (old?.session.model !== state.session.model || old?.catalogVersion !== state.catalogVersion ||
+          ['useCtrlEnterToSend','attachOpenFile','attachSelection','escapeStopsGeneration','showMessageTimestamps','scrollToBottomOnSend','pinPrompt'].some(k=>old?.[k]!==state[k]))
         call('update_state', { state: config(), config: catalog() })
       if (old?.session.id !== state.session.id && channel) init()
       else sync()
@@ -1025,6 +1027,7 @@ import { panels } from './panels.tsx'
     else if (m.type === 'reference' && m.session === state.session.id && !switching)
       call('insert_at_mention', { text: m.reference + ' ' })
     else if (m.type === 'screen' && m.name === 'settings') action('openSettings')
+    else if (m.type === 'walletNotice') ui.walletNotice(m.text)
     else if (m.type === 'notify' && ui.active()) ui.notify(m.text)
     else if (m.type === 'notify' && channel) {
       io(reply({ text: m.text }))

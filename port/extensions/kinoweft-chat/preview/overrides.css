@@ -14,9 +14,6 @@ html, body.vscode-light, body.vscode-high-contrast, body.vscode-high-contrast-li
 
 body.vscode-light, body.vscode-high-contrast-light, [data-theme='light'] {
   --app-claude-ivory: var(--kw-ink);
-  --kw-panel-bg: #ffffff;
-  --kw-panel-fg: #252525;
-  --kw-panel-muted: #60616b;
   --kw-page-bg: #fafafa;
 }
 
@@ -58,44 +55,6 @@ body.vscode-high-contrast, body.vscode-high-contrast-light {
 body:has(.kw-panel[open]):has(#root:empty) {
   background-color: var(--vscode-sideBar-background, var(--kw-page-bg, #191a1b));
 }
-.kw-panel {
-  --bg: var(--vscode-quickInput-background, var(--kw-panel-bg, #202124));
-  --accent: var(--app-accent-color);
-  background: var(--bg);
-  color: var(--vscode-foreground, var(--kw-panel-fg, #ededed));
-  width: min(430px, calc(100vw - 24px));
-  max-height: calc(100vh - 32px);
-  box-sizing: border-box;
-  margin: auto;
-  border: 1px solid var(--vscode-widget-border, #80808055);
-  padding: 16px;
-  border-radius: 10px;
-  box-shadow: 0 10px 32px #0003;
-  font: var(--vscode-font-size, 13px) var(--vscode-font-family, system-ui, sans-serif);
-  overflow-wrap: anywhere;
-}
-.kw-panel::backdrop { background: #0006 }
-.kw-panel[open], .kw-panel section { display: flex; flex-direction: column; gap: 10px }
-.kw-panel header, .kw-panel .balances { display: flex; justify-content: space-between; align-items: center }
-.kw-panel .balances span { display: grid; gap: 4px }
-.kw-panel .balances strong { font-size: 18px }
-.kw-panel h2, .kw-panel h3, .kw-panel p { font-size: inherit; line-height: 1.5; margin: 0 }
-.kw-panel small, .kw-panel p { color: var(--vscode-descriptionForeground, var(--kw-panel-muted, #bbbbc1)) }
-.kw-panel button, .kw-panel input { font: inherit; border: 1px solid #8884; border-radius: 5px; background: transparent; color: inherit; padding: 8px; cursor: pointer; display: flex; align-items: center; justify-content:center; gap: 8px; text-align: left }
-.kw-panel button:hover, .kw-panel button[aria-pressed=true] { background: #8882 }
-.kw-panel button:disabled { opacity: .6; cursor: default }
-.kw-panel button.primary { background: var(--app-button-background); color: var(--app-button-foreground) }
-.kw-panel button.kw-close { border: none; font-size: 18px; padding: 0 5px }
-.kw-panel svg:not(.skyline) { width: 16px; height: 16px; flex-shrink: 0 }
-.kw-panel .skyline { width: 100%; max-height: 22vh; color: var(--accent) }
-.kw-panel .auth-code input { width: 100%; box-sizing: border-box; margin-top: 5px }
-.kw-panel [role=alert] { color: var(--vscode-errorForeground, #ff9f88) }
-
-.kw-panel button.primary:hover:enabled { background: var(--app-button-hover-background) }
-.kw-panel button:focus-visible, .kw-panel input:focus-visible { outline: 2px solid var(--app-accent-color); outline-offset: 1px }
-.kw-panel button[aria-pressed=true] { border-color: var(--app-accent-color) }
-.kw-panel progress { width: 100%; accent-color: var(--app-button-background) }
-
 /* Keep the thumb distinct from the filled portion of the effort slider. */
 [class^='toggle_'] [class^='thumb_'] { background: var(--app-button-foreground) }
 [class^='checkbox_'] { border-color: var(--app-accent-color) }
@@ -104,3 +63,7 @@ body:has(.kw-panel[open]):has(#root:empty) {
   background: var(--app-button-background);
   color: var(--app-button-foreground);
 }
+kw-settings,kw-settings button,kw-balance { display:inline-flex;align-items:center;justify-content:center;flex:none }
+kw-settings button { height:26px;width:26px;padding:0 }
+kw-balance:empty { display:none }
+.kw-wallet-notice {position:fixed;bottom:112px;left:50%;transform:translateX(-50%);background:var(--vscode-quickInput-background,var(--kw-panel-bg,#202124));color:var(--vscode-foreground,var(--kw-panel-fg,#ededed));border:1px solid #8885;padding:7px 12px;border-radius:8px;font-size:12px;z-index:9999;pointer-events:none;max-width:80vw;overflow-wrap:anywhere}

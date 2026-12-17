@@ -1,5 +1,7 @@
 import { ExternalTools } from '../webview/external.tsx'
 import { Tasks, Agents, OutputStyles, CommandPolicy, ContextUsage } from '../webview/project.tsx'
+import { WalletBar } from '../webview/wallet.tsx'
+import { Settings } from 'lucide-preact'
 import { render } from 'preact'
 import { SignIn, SignOut, Account } from '../webview/login.tsx'
 import type { PublicState } from '../src/types.ts'
@@ -43,10 +45,46 @@ export function panels(send: Send, insert: (name: string) => void) {
     dialog.scrollTop = 0
     dialog.querySelector<HTMLElement>('.primary,button:not(.kw-close)')?.focus()
   }
+  const slots = new Set<HTMLElement>()
+  const paint = (el: HTMLElement) => {
+    if (!state?.profile) return render(null, el)
+    render(
+      el.localName === 'kw-balance' ? (
+        <WalletBar s={state} send={send} page={page} />
+      ) : (
+        <button type="button" aria-label="聊天设置" title="聊天设置" onClick={() => send('openSettings')}>
+          <Settings size={16} />
+        </button>
+      ),
+      el,
+    )
+  }
+  for (const tag of ['kw-balance', 'kw-settings'])
+    customElements.define(
+      tag,
+      class extends HTMLElement {
+        connectedCallback() {
+          slots.add(this)
+          paint(this)
+        }
+        disconnectedCallback() {
+          slots.delete(this)
+          render(null, this)
+        }
+      },
+    )
+  const notice = document.createElement('div')
+  notice.setAttribute('role', 'status')
+  notice.className = 'kw-wallet-notice'
+  let hideNotice: number
   const dismiss = (e: Event) => {
     e.preventDefault()
     e.stopPropagation()
-    if (state.profile && !state.authBusy) page()
+    if (state.auth?.stage === 'waiting') {
+      dialog.querySelector<HTMLButtonElement>('.cancel-login')?.click()
+      return
+    }
+    if (state.profile && !state.authBusy && state.auth?.stage !== 'signingOut') page()
   }
   dialog.addEventListener('cancel', dismiss)
   dialog.addEventListener('keydown', (e) => {
@@ -84,7 +122,7 @@ export function panels(send: Send, insert: (name: string) => void) {
       <>
         <header>
           <strong>{titles[name]}</strong>
-          {s.profile && !s.authBusy && (
+          {s.profile && !s.authBusy && s.auth?.stage !== 'signingOut' && (
             <button class="kw-close" aria-label="关闭" onClick={() => page()}>
               ×
             </button>
@@ -93,7 +131,7 @@ export function panels(send: Send, insert: (name: string) => void) {
         {name === 'commandError' ? null : name === 'tasks' ? (
           <Tasks {...props} />
         ) : name === 'login' ? (
-          <SignIn {...props} />
+          <SignIn key={s.auth?.attempt ?? s.auth?.stage} {...props} />
         ) : name === 'logout' ? (
           <SignOut {...props} />
         ) : name === 'account' ? (
@@ -214,6 +252,12 @@ export function panels(send: Send, insert: (name: string) => void) {
   return {
     page,
     active: () => !!name,
+    walletNotice(text: string) {
+      notice.textContent = text
+      ;(dialog.open ? dialog : document.body).append(notice)
+      clearTimeout(hideNotice)
+      hideNotice = window.setTimeout(() => notice.remove(), 3200)
+    },
     notify(text: string) {
       warning = text
       draw()
@@ -221,7 +265,9 @@ export function panels(send: Send, insert: (name: string) => void) {
     update(s: PublicState) {
       const old = state
       state = s
-      if (!s.profile) {
+      if (old?.scope !== s.scope) notice.remove()
+      for (const slot of slots) paint(slot)
+      if (!s.profile || s.authBusy || ['restoring', 'signingOut'].includes(s.auth?.stage ?? '')) {
         if (name !== 'login') page('login')
         else draw()
         return

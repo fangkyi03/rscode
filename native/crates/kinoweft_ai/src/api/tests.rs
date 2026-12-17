@@ -447,6 +447,9 @@ fn rejected_browser_callback_returns_promptly_only_for_bound_state() {
         );
         timeout.store(true, Ordering::Release);
         assert!(reply.contains("200 OK"));
+        assert!(reply.contains("Content-Type: text/html"));
+        assert!(reply.contains("<h1>已取消登录</h1>"));
+        assert!(!reply.contains(params["state"].as_ref()));
     });
     let result = gateway.sign_in(
         |url| tx.send(url).unwrap(),

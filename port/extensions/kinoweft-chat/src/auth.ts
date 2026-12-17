@@ -1,8 +1,22 @@
+import {readFileSync} from 'node:fs'
+import {join} from 'node:path'
 import {createHash, createPrivateKey, generateKeyPairSync, randomBytes, sign} from 'node:crypto'
 import {createServer} from 'node:http'
 import {once} from 'node:events'
 import {LoginError,type DeviceBridge,type Device} from './credentials.ts'
 import {check, isData, required, type Profile,type Receipt,type Model} from './types.ts'
+declare const KINOWEFT_CALLBACK_HTML:string
+// Production builds embed the same offline page as the standalone CLI.
+function callbackPage(status:'success'|'cancelled'|'invalid',nonce:string){
+  const template=typeof KINOWEFT_CALLBACK_HTML==='string'?KINOWEFT_CALLBACK_HTML:
+    readFileSync(join(import.meta.dirname,'../../../../native/crates/kinoweft_ai/src/callback.html'),'utf8')
+  const [title,message,symbol]={
+    success:['已收到授权','请返回 KinoWeft 查看登录结果。','M133 26l4 4 8-8'],
+    cancelled:['已取消登录','如需继续，请在 KinoWeft 中重新登录。','M135 22l9 9m0-9-9 9'],
+    invalid:['授权链接无效','请返回 KinoWeft，重新发起登录。','M139 21v6m0 4v.2'],
+  }[status]
+  return template.replaceAll('{{nonce}}',nonce).replaceAll('{{title}}',title).replace('{{message}}',message).replace('{{symbol}}',symbol).replace('{{status}}',status)
+}
 export interface Vault {get(key:string):PromiseLike<string|undefined>;store(key:string,value:string):PromiseLike<void>;delete(key:string):PromiseLike<void>}
 export const hash=(str:string)=>createHash('sha256').update(str).digest('base64url')
 const random=()=>randomBytes(32).toString('base64url')
@@ -49,7 +63,13 @@ export async function authorize(origin:string,open:(url:string)=>PromiseLike<boo
         else if(errors.length===1&&errors[0]==='access_denied'){valid=accepted=cancelled=true;finish('')}
       }
     }catch{}
-    res.writeHead(valid?200:400,{'Content-Type':'text/plain; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'",'Referrer-Policy':'no-referrer','Connection':'close'});res.end(cancelled?'已取消登录，可关闭此页面。':valid?'已收到授权，请返回 KinoWeft。':'授权请求无效，请返回 KinoWeft 重试。')
+    const nonce=random()
+    res.writeHead(valid?200:400,{
+      'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store',
+      'Content-Security-Policy':`default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
+      'Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','Connection':'close',
+    })
+    res.end(callbackPage(cancelled?'cancelled':valid?'success':'invalid',nonce))
   })
   const cancel=()=>finish('')
   try {

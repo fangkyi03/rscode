@@ -30,14 +30,15 @@ function html(web:vscode.Webview,ctx:vscode.ExtensionContext){
   const nonce=randomBytes(24).toString('base64')
   const page=KINOWEFT_LOCAL_PREVIEW
     ? `<body><div id="root">正在打开聊天…</div><script nonce="${nonce}" src="${src('bridge.js')}" data-entry="${src('index.js')}"></script></body>`
-    : `<body data-mermaid-src="${src('mermaid.js')}"><div id="app"><div class="boot" role="status">正在打开 AI 聊天…</div></div><script nonce="${nonce}" src="${src('chat.js')}"></script></body>`
+    : `<body data-icon="${src('icon.png')}" data-mermaid-src="${src('mermaid.js')}"><div id="app"><div class="boot" role="status">正在打开 AI 聊天…</div></div><script nonce="${nonce}" src="${src('chat.js')}"></script></body>`
   return `<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${web.cspSource} data:; style-src ${web.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}'; font-src ${web.cspSource}; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"><meta name="viewport" content="width=device-width,initial-scale=1"><link href="${src(KINOWEFT_LOCAL_PREVIEW?'index.css':'chat.css')}" rel="stylesheet"><title>KinoWeft AI Chat</title></head>${page}</html>`
 }
-type Frame={view?:vscode.WebviewView;focused?:boolean;restoreId?:string;web:vscode.Webview;panel?:vscode.WebviewPanel;run:Conversation;ready:boolean;at?:number;find?:AbortController;pending:Action[];showingHistory:boolean;gone?:boolean}
+type Frame={previewScope?:string;view?:vscode.WebviewView;focused?:boolean;restoreId?:string;web:vscode.Webview;panel?:vscode.WebviewPanel;run:Conversation;ready:boolean;at?:number;find?:AbortController;pending:Action[];showingHistory:boolean;gone?:boolean}
 class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.WebviewPanelSerializer,Services {
   ctx:vscode.ExtensionContext;bridge=new Editor();jobs:Jobs;transport:Network;history:History
   project:Catalog={info:emptyProject(),hooks:[]};delegation=new Delegation();memory=''
   models:Model[]=[];skills:string[]=[];configured:string[]=[];profile?:Profile;cloudError='';loading=true;login?:AbortController
+  private claiming=false;private walletRevision=0
   private auth:AuthState={stage:'restoring'};private handleLogin?:LoginHandle;private watching?:vscode.Disposable;private checking=false
   private cliReady=false;private disposed=false;private sidebar?:Frame;private frames=new Set<Frame>();private active=new Map<string,Conversation>();private waiting:((f:Frame)=>void)[]=[]
   private catalogVersion=0
@@ -94,7 +95,7 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
       const changed=await this.transport.gateway.changed()
       if(gen!==this.generation||this.login||this.disposed)return
       if(changed||this.auth.stage==='offline')await this.changeScope(false)
-      else if(this.profile&&!this.loading&&this.frames.size)await this.refreshCatalog()
+      else if(this.profile&&!this.loading&&this.frames.size)await Promise.all([this.refreshCatalog(),this.refreshWallet()])
     }catch(e){if(gen===this.generation&&!this.disposed){this.cloudError=err(e);this.broadcast()}}
     finally{this.checking=false}
   }
@@ -199,6 +200,7 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
   private get(id:string){return this.active.get(id)??this.create(this.history.load(id))}
   private initial(id?:string){if(id){try{const r=this.get(id);if(!r.session.archived)return r}catch{}}return this.create()}
   private reset(){
+    this.claiming=false;this.walletRevision++
     this.delegation.clear();this.project={info:emptyProject(),hooks:[]};this.skills=[];this.configured=[]
     this.currentId='';this.recentClose=undefined;this.generation++;this.refreshId++;this.login?.abort();this.login=undefined;this.handleLogin=undefined;this.lifetime.abort();this.lifetime=new AbortController();for(const r of this.active.values())r.dispose();this.active.clear();this.history.close();this.history=this.store();this.memory=this.profile?this.history.memory():'';this.remembered=this.ctx.workspaceState.get(this.last(),'');this.models=[]
     for(const f of this.frames){f.pending=[];f.find?.abort();f.run=this.initial(f.panel?undefined:this.remembered);f.at=undefined;f.showingHistory=false}
@@ -216,8 +218,17 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
   private automatic(r:Conversation){const item=this.bridge.automatic();return item&&item.id!==r.exclude&&!r.attachments.some(a=>a.path===item.path)?item:undefined}
   private push(f:Frame){
     if(!f.ready||f.gone||this.disposed)return
+    // A native Webview has no navigable document URL. Replace its contents through
+    // the host when leaving a signed-in scope, and wait for the new bridge's ready.
+    if(KINOWEFT_LOCAL_PREVIEW){
+      if(f.previewScope && f.previewScope!==this.history.scope){
+        f.previewScope=undefined;f.ready=false;f.pending=[];f.web.html=html(f.web,this.ctx);return
+      }
+      if(this.profile)f.previewScope=this.history.scope
+    }
     const r=f.run,s=r.session,auto=this.automatic(r),latest=s.entries.findLast(e=>e.usage)?.usage
     const state:PublicState={auth:this.auth,localLogin:this.transport.gateway.localLogin,project:this.project.info,memory:this.trusted?this.memory:'',usingMemory:r.usingMemory,rules:r.rules.map(a=>a.label),todos:r.todos,hookEnabled:r.hookEnabled,cliReady:this.cliReady,scope:this.history.scope,workspace:path.basename(this.root),trusted:this.trusted,models:this.models,catalogVersion:this.catalogVersion,loading:this.loading,authBusy:!!this.login,profile:this.profile,session:summary(s),effort:s.effort,...messagePage(s.entries,f.at),scrollToBottomOnSend:setting('scrollToBottomOnSend',true),contextUsageThreshold:setting('contextUsageThreshold',50),showMessageTimestamps:setting('showMessageTimestamps',true),pinPrompt:setting('pinPrompt',true),useCtrlEnterToSend:setting('useCtrlEnterToSend',false),escapeStopsGeneration:setting('escapeStopsGeneration',true),enableNewConversationShortcut:setting('enableNewConversationShortcut',false),enableReopenClosedSessionShortcut:setting('enableReopenClosedSessionShortcut',true),total:s.entries.length,activity:r.activity,phase:r.phase,stream:r.stream,streamModel:r.streamModel,changes:r.changes,pending:r.pending?{...r.pending,proposal:undefined}:undefined,plan:r.session.plan,queuePaused:r.queuePaused,queue:r.queue.map(q=>({id:q.id,text:q.prompt.text,mode:q.prompt.mode,model:q.prompt.model,effort:q.prompt.effort,labels:q.prompt.attachments.map(a=>a.label)})),automatic:auto?chip(auto):undefined,attachments:r.attachments.map(chip),usage:sessionUsage(s.entries),estimated:latest?latest.input_tokens+latest.output_tokens:estimate(r.stream),error:r.error,notice:r.notice,recent:!s.entries.length&&this.profile?this.history.search('',false,0,6).map(m=>({...m,running:this.active.get(m.id)?.running,pending:!!(this.active.get(m.id)?.pending||this.active.get(m.id)?.session.plan||m.pending)})):[],jobs:[...this.delegation.list(s.id),...this.jobs.list(s.id)],toolNames:this.configured,toolCheck:r.inspection.state,skillNames:this.project.info.skills.map(v=>v.name),sideThread:r.sideThread,isTab:!!f.panel,focusMode:this.focusMode,attachOpenFile:setting('attachOpenFile',true),attachSelection:setting('attachSelection',true),readApproved:r.readApproved,cloudError:this.cloudError}
+    state.claiming=this.claiming
     state.permissionRules=permissionRules({trusted:this.trusted,cliReady:this.cliReady,tools:!!r.model?.tools,mode:s.mode,readApproved:r.readApproved,external:!!enabledTools(s,this.configured).length||!!s.blockCommands&&!!this.configured.length,blockCommands:s.blockCommands})
     if(this.trusted)state.workspaceRoot=this.root
     if(f.panel)f.panel.title=s.title||'KinoWeft Chat'
@@ -264,7 +275,15 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
     this.status.text=pending?`$(shield) ${pending} 项确认`:working?`$(loading~spin) KinoWeft · ${working}`:'$(comment-discussion) KinoWeft'
     for(const f of this.frames){if(f.run===r){if(full&&r.session.revision)this.persist(f);this.push(f)}else if(full){if(f.showingHistory)this.post(f,{type:'refreshHistory'});if(!f.run.session.entries.length)this.push(f)}}
   }
-  finished=(_r:Conversation,cloud:boolean)=>{const gen=this.generation;if(cloud&&this.profile)void this.transport.gateway.profile().then(p=>{if(gen===this.generation&&!this.disposed){this.profile=p;this.broadcast()}}).catch(()=>{})}
+  private async refreshWallet(){
+    if(!this.profile||this.claiming)return
+    const revision=++this.walletRevision
+    const profile=await this.transport.gateway.profile().catch(()=>undefined)
+    if(profile&&revision===this.walletRevision&&profile.user.id===this.profile?.user.id){
+      this.profile=profile;this.broadcast()
+    }
+  }
+  finished=(_r:Conversation,cloud:boolean)=>{if(cloud)void this.refreshWallet()}
   private attachFrame(web:vscode.Webview,panel?:vscode.WebviewPanel,id?:string,run?:Conversation){
     if(this.disposed)return
     const f:Frame={web,restoreId:id,run:run??this.initial(id??(panel?undefined:this.remembered)),panel,ready:false,pending:[],showingHistory:false};this.frames.add(f)
@@ -382,7 +401,12 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
   private async focusSidebar(){
     await vscode.commands.executeCommand(mainView+'.focus');return this.sidebar??await new Promise<Frame>((resolve,reject)=>{const timer=setTimeout(()=>{this.waiting=this.waiting.filter(v=>v!==done);reject(new Error('未能打开 AI 聊天视图'))},10000);const done=(f:Frame)=>{clearTimeout(timer);resolve(f)};this.waiting.push(done)})
   }
+  private async openSettings(){
+    await vscode.commands.executeCommand('workbench.action.focusFirstEditorGroup')
+    await vscode.commands.executeCommand('workbench.action.openSettings','@ext:'+this.ctx.extension.id)
+  }
   async reveal(action?:string,uri?:vscode.Uri){
+    if(action==='settings')return this.openSettings()
     const source=vscode.window.activeTextEditor,signal=this.lifetime.signal
     const other=uri&&uri.fsPath!==source?.document.uri.fsPath?this.bridge.relative(uri):undefined
     if(uri&&!other&&uri.fsPath!==source?.document.uri.fsPath)throw new Error('无法添加此文件')
@@ -392,7 +416,7 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
     const f=action===undefined?await this.focusSidebar():await this.targetFrame(action==='new')
     signal.throwIfAborted()
     if(action==='new'&&f.panel)return
-    if(action==='new')this.show(f,this.create());else if(action==='history'||action==='settings')this.post(f,{type:'screen',name:action});else if(action==='login'||action==='logout'||action==='account')this.post(f,{type:'screen',name:action})
+    if(action==='new')this.show(f,this.create());else if(action==='history'||action==='login'||action==='logout'||action==='account')this.post(f,{type:'screen',name:action})
     else if(selected){
       signal.throwIfAborted();const r=f.run;check(!r.session.plan&&!r.pending,'请先完成当前审批')
       const reference=referenceName(selected.label),a={...selected,reference}
@@ -782,7 +806,7 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
         else next.submit({text:user.prompt??user.message.content,attachments:[],mode:s.mode,model:s.model,effort:s.effort,retry:user});break
       }
       case 'exportText':return exportText(s)
-      case 'openSettings':await vscode.commands.executeCommand('workbench.action.openSettings','@ext:'+this.ctx.extension.id);break
+      case 'openSettings':await this.openSettings();break
       case 'problemReport':await this.bridge.markdown('KinoWeft 问题报告',`# KinoWeft ${this.ctx.extension.packageJSON.version} · ${process.platform} ${process.arch}\n\n## 操作步骤\n\n## 实际结果\n\n## 预期结果`);break
       case 'terminalChat':{
         this.guard();check(this.cliReady,'未安装当前平台的 KinoWeft CLI')
@@ -841,7 +865,20 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
         break
       }
       case 'logout':await this.signOut(f);break
-      case 'checkin':{const profile=this.profile;check(profile,'请先登录');const result=await this.transport.gateway.checkin();if(profile===this.profile){profile.wallet=result.wallet;this.broadcast();this.tip(f,`已签到，获得 ${result.awarded} 积分`)}break}
+      case 'checkin':{
+        const profile=this.profile;check(profile,'请先登录')
+        if(this.claiming||profile.wallet.checked_in)break
+        this.claiming=true;this.walletRevision++;this.broadcast()
+        try{
+          const result=await this.transport.gateway.checkin()
+          if(profile===this.profile){
+            profile.wallet=result.wallet
+            this.post(f,{type:'walletNotice',text:result.awarded>0?`已领取 ${result.awarded} 积分`:'今日已签到'})
+          }
+        }catch(e){if(profile===this.profile)this.post(f,{type:'walletNotice',text:err(e)})}
+        finally{if(profile===this.profile){this.claiming=false;this.broadcast()}}
+        break
+      }
       case 'usage':{const items=await this.transport.gateway.usage();await this.bridge.markdown('用量明细',items.map(t=>`- ${new Date(t.created_at*1000).toLocaleString()} · ${t.model} · 输入 ${t.input_tokens} / 输出 ${t.output_tokens} · ${usageAmount(t)} · ${t.status}`).join('\n')||'暂无用量');break}
       case 'dashboard':{const target=m.page==='pricing'?'/pricing':'/dashboard';await vscode.env.openExternal(vscode.Uri.parse(this.transport.gateway.origin+target));break}
       case 'setting':{

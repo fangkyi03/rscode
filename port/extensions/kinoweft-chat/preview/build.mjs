@@ -63,7 +63,7 @@ export async function buildPreview() {
     brand(dist)
     const css = join(dist, 'index.css')
     const styles = readFileSync(css, 'utf8').replaceAll('#d97757', '#6fe7ff').replaceAll('#c6613f', '#5b5ce2')
-    const shared = ['webview/theme.css', 'preview/overrides.css', 'webview/external.css']
+    const shared = ['webview/theme.css', 'preview/overrides.css', 'webview/panel.css', 'webview/external.css']
     writeFileSync(css, [styles, ...shared.map(file => readFileSync(file, 'utf8'))].join('\n'))
     await build({
       entryPoints: ['preview/bridge.js'],
@@ -83,7 +83,7 @@ export async function buildPreview() {
       format: 'cjs',
       target: 'es2022',
       external: ['vscode'],
-      define: { KINOWEFT_LOCAL_PREVIEW: 'true', KINOWEFT_SERVICE: JSON.stringify('http://127.0.0.1:18994') },
+      define: { 'import.meta.dirname':'__dirname',KINOWEFT_CALLBACK_HTML: JSON.stringify(readFileSync('../../../native/crates/kinoweft_ai/src/callback.html','utf8')), KINOWEFT_LOCAL_PREVIEW: 'true', KINOWEFT_SERVICE: JSON.stringify('http://127.0.0.1:18994') },
       outfile: join(dist, 'extension.cjs'),
     })
     const backup = join(stage, 'previous')

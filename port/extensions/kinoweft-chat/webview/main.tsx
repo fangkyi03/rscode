@@ -1,3 +1,4 @@
+import { WalletBar } from './wallet.tsx'
 import { ExternalTools } from './external.tsx'
 import { CommandMenu, ChatHelp } from './command-menu.tsx'
 import { commandWithArgs } from './local-command.ts'
@@ -20,6 +21,7 @@ import {
   Paperclip,
   SquareSlash,
   Square,
+  Settings,
   Settings2,
   ArrowUpRight,
   BookOpen,
@@ -71,7 +73,7 @@ import { ReplySelection, SidePanel } from './side.tsx'
 import './style.css'
 declare function acquireVsCodeApi(): {
   postMessage: (m: Action) => void
-  getState: () => { drafts?: Record<string, string>; id?: string } | undefined
+  getState: () => { drafts?: Record<string, string>; id?: string; scope?: string } | undefined
   setState: (data: unknown) => void
 }
 const vscode = acquireVsCodeApi(),
@@ -186,6 +188,7 @@ function App() {
     [historyVersion, refreshHistory] = useState(0),
     [hasMore, moreHistory] = useState(false)
   const current = useRef(''),
+    draftScope = useRef(saved.scope),
     state = useRef<PublicState>(),
     input = useRef<HTMLTextAreaElement>(null),
     body = useRef<HTMLDivElement>(null),
@@ -202,10 +205,11 @@ function App() {
     timer.current = window.setTimeout(() => say(''), 3200)
   }
   const change = (text: string) => {
+    if (!draftScope.current || !current.current) return
     recall.cancel()
     update(text)
     drafts[current.current] = text
-    vscode.setState({ id: current.current, drafts })
+    vscode.setState({ id: current.current, scope: draftScope.current, drafts })
   }
   const recalled = (text: string | undefined, older: boolean) => {
     if (text === undefined) return
@@ -249,6 +253,11 @@ function App() {
     moreHistory(false)
   }
   const page = (name = '') => {
+    if (name === 'settings') {
+      popup('')
+      send('openSettings')
+      return
+    }
     historyRequest.current++
     if (name === 'history') {
       results(state.current?.recent ?? [])
@@ -318,7 +327,12 @@ function App() {
       const m = e.data
       if (m.type === 'state') {
         const v = m.state as PublicState
-        const changed = current.current !== v.session.id
+        // The host reports a temporary guest session while it checks the CLI login.
+        // Don't bind saved text to that session or discard it before the check finishes.
+        const restoring = v.auth?.stage === 'restoring'
+        const scopeChanged = !restoring && draftScope.current !== v.scope
+        const changed =
+          current.current !== v.session.id || scopeChanged || state.current?.auth?.stage === 'restoring'
         if (changed || !v.profile) {
           showSide(false)
           writeSide('')
@@ -326,14 +340,21 @@ function App() {
         if (changed) {
           recall.reset()
           rename(false)
-          if (state.current && state.current.scope !== v.scope)
+          if (scopeChanged) {
             for (const k of Object.keys(drafts)) delete drafts[k]
+            draftScope.current = v.scope
+            resetHistory()
+            say('')
+          }
+          insertedCaret.current = undefined
+          setSearchingFiles(false)
           attaching.current.clear()
           fileRequest.current++
           setMention(undefined)
           matches([])
-          current.current = v.session.id
-          change(drafts[v.session.id] ?? '')
+          current.current = restoring ? '' : v.session.id
+          if (restoring) update('')
+          else change(drafts[v.session.id] ?? '')
           page('')
           showRewind(undefined)
           bottom()
@@ -366,7 +387,7 @@ function App() {
         if (state.current?.scrollToBottomOnSend !== false) bottom()
       } else if (m.type === 'recall' && m.session === current.current)
         recalled(recall.receive(m.request, m.item), true)
-      else if (m.type === 'notify') {
+      else if (m.type === 'notify' || m.type === 'walletNotice') {
         submitted.current = ''
         notify(m.text)
       } else if (m.type === 'locate' && m.session === current.current) locate(m.id)
@@ -485,7 +506,7 @@ function App() {
       if (e.key === 'Escape') {
         e.preventDefault()
         if (v?.auth?.stage === 'waiting') {
-          send('cancelLogin', { attempt: v.auth.attempt })
+          document.querySelector<HTMLButtonElement>('.cancel-login')?.click()
           return
         }
         if (menu) {
@@ -555,12 +576,15 @@ function App() {
     !!s.auth && ['waiting', 'opening', 'exchanging', 'signingOut', 'restoring'].includes(s.auth.stage)
   if (!s.profile || signing || screen === 'login' || screen === 'logout')
     return (
-      <div class="app">
-        {s.profile && !signing && screen === 'logout' ? (
-          <SignOut s={s} page={page} send={send} />
-        ) : (
-          <SignIn key={s.auth?.attempt ?? s.auth?.stage} s={s} page={page} send={send} />
-        )}
+      <div class="app auth-backdrop">
+        <div class="kw-panel" role="dialog" aria-label="KinoWeft">
+          <strong>KinoWeft</strong>
+          {s.profile && !signing && screen === 'logout' ? (
+            <SignOut s={s} page={page} send={send} />
+          ) : (
+            <SignIn key={s.auth?.attempt ?? s.auth?.stage} s={s} page={page} send={send} />
+          )}
+        </div>
         {feedback}
       </div>
     )
@@ -855,7 +879,7 @@ function App() {
                     'output-style': '输出风格',
                     sandbox: '命令与外部工具限制',
                     agents: '助手',
-                    settings: '聊天设置',
+                    quickSettings: '快捷偏好',
                     account: '账户与用量',
                     find: '搜索此会话',
                     bookmarks: '书签',
@@ -906,6 +930,9 @@ function App() {
             </Icon>
             <Icon label="查看书签" onClick={() => page('bookmarks')}>
               <Bookmark />
+            </Icon>
+            <Icon label="聊天设置" onClick={() => page('settings')}>
+              <Settings />
             </Icon>
           </>
         )}
@@ -1133,7 +1160,7 @@ function App() {
           <CommandPolicy s={s} send={send} page={page} />
         ) : screen === 'agents' ? (
           <Agents s={s} send={send} page={page} />
-        ) : screen === 'settings' ? (
+        ) : screen === 'quickSettings' ? (
           settings
         ) : screen === 'find' || screen === 'bookmarks' ? (
           <Find
@@ -1308,6 +1335,7 @@ function App() {
           {menuItem('导出 Markdown', <ArrowUpRight />, () => send('export'))}
           {menuItem('账户与积分', <UserRound />, () => page('account'))}
           {menuItem('设置', <Settings2 />, () => page('settings'))}
+          {menuItem('快捷偏好', <Settings2 />, () => page('quickSettings'))}
         </>
       ) : menu === 'context' ? (
         <>
@@ -1676,26 +1704,29 @@ function App() {
                 <Icon label="命令菜单" active={menu === 'palette'} onClick={() => toggle('palette')}>
                   <SquareSlash />
                 </Icon>
-                <div class="model-pill">
-                  <button
-                    class="model-picker"
-                    aria-expanded={menu === 'model'}
-                    aria-haspopup="dialog"
-                    onClick={() => toggle('model')}
-                    title={model?.name || '选择模型'}
-                  >
-                    <span>{model?.name || (s.loading ? '连接中…' : '选择模型')}</span>
-                  </button>
-                  {model && levels.length > 1 && (
+                <div class="model-wallet">
+                  <div class="model-pill">
                     <button
-                      class="effort-picker"
-                      aria-label={`思考强度 · ${effortLabels[s.effort]}`}
-                      title={'思考强度 · ' + effortHints[s.effort]}
-                      onClick={() => toggle('effort')}
+                      class="model-picker"
+                      aria-expanded={menu === 'model'}
+                      aria-haspopup="dialog"
+                      onClick={() => toggle('model')}
+                      title={model?.name || '选择模型'}
                     >
-                      {effortLabels[s.effort]}
+                      <span>{model?.name || (s.loading ? '连接中…' : '选择模型')}</span>
                     </button>
-                  )}
+                    {model && levels.length > 1 && (
+                      <button
+                        class="effort-picker"
+                        aria-label={`思考强度 · ${effortLabels[s.effort]}`}
+                        title={'思考强度 · ' + effortHints[s.effort]}
+                        onClick={() => toggle('effort')}
+                      >
+                        {effortLabels[s.effort]}
+                      </button>
+                    )}
+                  </div>
+                  <WalletBar s={s} page={page} send={send} />
                 </div>
               </div>
               {s.automatic && (

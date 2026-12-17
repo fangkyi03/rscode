@@ -1,5 +1,5 @@
 import {selectedSessions,type SessionOperation} from '../src/sessions.ts'
-import {Skyline} from './skyline.tsx'
+import {frames,palette} from './mascot.ts'
 import {useState, useRef, useEffect} from 'preact/hooks'
 import {ArchiveRestore, Archive, ChevronRight, CircleDot, Ellipsis, Folder, GitBranch, History, LoaderCircle, MessageSquare, PencilLine, Pin, Search} from 'lucide-preact'
 import {Prompt,ResponseActions} from './message-parts.tsx'
@@ -39,17 +39,45 @@ export function TitleInput({item,send,close}:{item:Summary;send:Send;close:()=>v
    if(e.key==='Enter'||e.key==='Escape'){e.preventDefault();finish(e.key==='Enter')}
  }}/>
 }
+function Mascot(){
+ const [frame,show]=useState(0)
+ useEffect(()=>{
+  const motion=matchMedia('(prefers-reduced-motion: no-preference)')
+  let timer:number|undefined
+  const sync=()=>{
+   clearInterval(timer)
+   if(motion.matches&&!document.hidden)timer=window.setInterval(()=>show(i=>(i+1)%frames.length),160)
+   else show(0)
+  }
+  sync()
+  motion.addEventListener('change',sync)
+  document.addEventListener('visibilitychange',sync)
+  return ()=>{
+   clearInterval(timer)
+   motion.removeEventListener('change',sync)
+   document.removeEventListener('visibilitychange',sync)
+  }
+ },[])
+ return <svg class="mascot" aria-hidden="true" viewBox="0 0 24 16" shape-rendering="crispEdges">
+  {frames[frame].map((d,i)=><path key={i} d={d} fill={palette[i]}/>)}
+ </svg>
+}
 export function Start({s,send}:Pick<Props,'s'|'send'>){
  const recent=s.recent.filter(r=>!r.archived&&r.id!==s.session.id).slice(0,3)
- return <section class="welcome">
-  <Skyline compact/>
+ return <>
+ <div class="wordmark" role="img" aria-label="KinoWeft">
+  {document.body.dataset.icon&&<img src={document.body.dataset.icon} width="16" height="16" alt=""/>}KinoWeft
+ </div>
+ <section class="welcome">
+  <Mascot/>
   {!s.workspace?<button class="link" onClick={()=>send('openWorkspace')}><Folder/>打开文件夹</button>:recent.length?<div class="recent-list" role="group" aria-label="最近会话">
    <small>最近会话</small>
    {recent.map(item=><button class="recent-item" key={item.id} onClick={()=>send('load',{id:item.id})} title={item.title}>
     <span>{item.title||'未命名'}</span><small>{item.pending?'等待确认':item.running?'进行中':relative(item.updated)}</small>
    </button>)}
-  </div>:<div>按 <kbd>Shift</kbd> <kbd>Tab</kbd> 切换权限模式</div>}
+  </div>:<div class="welcome-hint">按 <kbd>Shift</kbd> <kbd>Tab</kbd> 切换权限模式</div>}
  </section>
+ </>
 }
 export function HistoryMenu({s,send,page,query,onQuery,archived,onArchive,items,hasMore,more}:{query:string;onQuery:(v:string)=>void;archived:boolean;onArchive:(v:boolean)=>void;items:Summary[];hasMore:boolean;more:()=>void}&Props){
  const [editing,edit]=useState('')

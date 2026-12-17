@@ -86,3 +86,19 @@ test('the CLI rejects the obsolete address command and never changes the configu
  const help=await run(['--help']);assert.doesNotMatch(help.text,/gateway|localhost|127\.0\.0\.1|后台地址/)
  const change=await run(['gateway','http://127.0.0.1:49923']);assert.ok(!change.ok);assert.doesNotMatch(change.text,/127\.0\.0\.1/)
 })
+test('the local callback renders an offline branded page without echoing authorization data',async()=>{
+ const code=random(),ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),3000)
+ let response!:Promise<Response>,state=''
+ try{
+  await authorize('https://example.org',async link=>{
+    state=new URL(link).searchParams.get('state')!
+    response=fetch(callback(link,code));return true
+  },ctrl.signal)
+  const result=await response,body=await result.text()
+  assert.equal(result.status,200);assert.match(result.headers.get('content-type')!,/^text\/html/)
+  assert.equal(result.headers.get('cache-control'),'no-store');assert.equal(result.headers.get('referrer-policy'),'no-referrer')
+  assert.match(result.headers.get('content-security-policy')!,/default-src 'none'/)
+  assert.match(body,/<h1>已收到授权<\/h1>/);assert.ok(!body.includes(code)&&!body.includes(state))
+  assert.doesNotMatch(body,/\{\{\w+\}\}|https?:\/\//)
+ }finally{clearTimeout(timer)}
+})

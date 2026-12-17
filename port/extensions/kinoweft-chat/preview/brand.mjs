@@ -3,38 +3,10 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import ts from 'typescript'
+import { frames, palette } from '../webview/mascot.ts'
 
 const icon = 'data:image/png;base64,' + readFileSync('media/icon.png', 'base64')
 const wordmark = `()=>d("div",{children:w("svg",{role:"img","aria-label":"KinoWeft",width:"172",height:"24",viewBox:"0 0 172 24",children:[d("image",{href:"${icon}",x:23,y:0,width:24,height:24}),d("text",{x:54,y:20,fill:"currentColor",fontFamily:"system-ui, sans-serif",fontWeight:700,fontSize:23,letterSpacing:"-.6",children:"KinoWeft"})]})})`
-// Same viewboxes, four sprite layers and frame timing, with a new pixel kitten.
-const palette = ['#5b5ce2', '#b18cff', '#18204d', '#6fe7ff']
-const rect = (x, y, w, h) => `M${x} ${y}h${w}v${h}h-${w}z`
-function frame(i) {
-  const nap = i >= 22 && i <= 27,
-    blink = nap || [1, 2, 16, 28, 40].includes(i)
-  const wave = i >= 5 && i <= 15,
-    paw = wave ? [0, 1, 2][(i - 5) % 3] : 0
-  const y = nap ? 3 : [1, 2, 3, 17, 18, 20, 21, 29, 34, 38, 41].includes(i) ? 1 : 0
-  const shell =
-    `M4 ${y}h3v1h2v2h6v-2h2v-1h3v5h1v6h-2v2H5v-2H3v-6h1z` +
-    rect(5, 12 + y, 5, 4 - y) +
-    rect(14, 12 + y, 5, 4 - y)
-  const trim =
-    rect(5, 2 + y, 2, 2) +
-    rect(17, 2 + y, 2, 2) +
-    rect(1, 7 + y, 2, 4) +
-    rect(21, 7 + y - paw, 2, 4) +
-    (wave ? rect(21, 5 + y - paw, 3, 3) : '') +
-    rect(6, 14, 3, 2) +
-    rect(15, 14, 3, 2)
-  const face = `M6 ${5 + y}h12v1h1v5h-1v1H6v-1H5v-5h1z`
-  const eyes =
-    rect(8, 7 + y + (blink ? 1 : 0), 2, blink ? 1 : 3) +
-    rect(14, 7 + y + (blink ? 1 : 0), 2, blink ? 1 : 3) +
-    rect(11, 10 + y, 2, 1)
-  return [shell, trim, face, eyes]
-}
-const frames = Array.from({ length: 45 }, (_, i) => frame(i))
 const layers = frames[0].map((path, i) => `d("path",{fill:"${palette[i]}",d:"${path}"})`).join(',')
 const mascot = `({width:e=47,height:t=38})=>w("svg",{"aria-hidden":"true",width:e,height:t,viewBox:"0 0 24 16",shapeRendering:"crispEdges",children:[${layers}]})`
 export function brand(dir) {
@@ -50,6 +22,13 @@ export function brand(dir) {
     edits.push({ start: node.getStart(ast), end: node.end, text })
   }
   function visit(node) {
+    // Mount host-owned controls beside the model pill and the history button.
+    if (ts.isCallExpression(node) && node.expression.getText(ast)==='d') {
+      const component = node.arguments[0]?.getText(ast)
+      if(component==='GU')return replace(node, `w(B,{children:[${node.getText(ast)},d("kw-balance",{"data-footer-overlay":""})]})`)
+      if(component==='gpt' && node.getText(ast).includes('ariaLabel:"Session history"'))
+        return replace(node, `w(B,{children:[d("kw-settings",{}),${node.getText(ast)}]})`)
+    }
     // Handle local slash commands before the composer consumes attachments or queues a model request.
     if (
       ts.isIfStatement(node) &&
@@ -201,6 +180,8 @@ export function brand(dir) {
     ts.forEachChild(node, visit)
   }
   visit(ast)
+  assert.equal(edits.filter(e=>e.text.includes('"kw-balance"')).length,3)
+  assert.equal(edits.filter(e=>e.text.includes('"kw-settings"')).length,1)
   assert.equal(edits.filter((e) => e.text === `[${layers}]`).length, 2)
   assert.equal(edits.filter((e) => e.text.includes('kinoweft-file-choice')).length, 1)
   assert.equal(edits.filter((e) => e.text.includes('kinoweft-revoke-read')).length, 1)
