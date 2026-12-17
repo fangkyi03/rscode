@@ -10,7 +10,7 @@ import {definitionAttachment,emptyProject,projectRule,type Catalog} from './proj
 import {Gateway,type LoginHandle} from './auth.ts'
 import {DeviceBridge,LoginError,watchLogin} from './credentials.ts'
 import type {AuthState} from './types.ts'
-import {History,branch,forkAt,compact,exportText,newSession,previousQuestion,adjacentPrompt,messagePage,findMessages,scopeKey,summary} from './history.ts'
+import {History,branch,forkAt,compact,exportText,newSession,rewindPoints,previousQuestion,adjacentPrompt,messagePage,findMessages,scopeKey,summary} from './history.ts'
 import {referenceName,hasReference} from './references.ts'
 import {Network} from './protocol.ts'
 import {Editor,chip,setting} from './editor.ts'
@@ -673,6 +673,18 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
         await this.bridge.reviews.sync(r);break
       }
       case 'decide':if(m.approved&&r.pending?.kind==='edit')this.bridge.reviews.validate(r);r.choose(id,{revision:typeof m.revision==='number'?m.revision:undefined,approved:m.approved===true,acceptEdits:m.acceptEdits===true,remember:m.remember===true,note:typeof m.note==='string'?m.note.slice(0,4096):undefined,selected:Array.isArray(m.selected)?m.selected.filter(x=>Number.isSafeInteger(x)):undefined});break
+      case 'rewindPoints':case 'rewindPreview':{
+        const reply={type:m.type,session:s.id,request:m.request,id}
+        try{
+          if(m.type==='rewindPoints')this.post(f,{...reply,...rewindPoints(s.entries,id)})
+          else{
+            this.ensureIdle(r)
+            const preview=await r.rewindFiles(id)
+            if(f.run===r)this.post(f,{...reply,preview})
+          }
+        }catch(e){if(f.run===r)this.post(f,{...reply,error:err(e)})}
+        break
+      }
       case 'rewindFiles':{
         this.ensureIdle(r)
         check(m.dryRun===true||typeof m.checkpoint==='string','请先预览回退范围')
@@ -681,7 +693,8 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
       case 'rewind':{
         const action=m.action;check(action==='fork'||action==='code'||action==='both'||action==='session','未知回退操作')
         check(!this.delegation.hasRunning(s.id),'请先等待子任务完成')
-        const user=item(),next=await r.rewind(id,action)
+        if(action==='both'||action==='code')check(typeof m.checkpoint==='string','请先确认文件回退预览')
+        const user=item(),next=await r.rewind(id,action,typeof m.checkpoint==='string'?m.checkpoint:undefined)
         if(!next||this.active.get(s.id)!==r)return
         const run=this.create(next)
         for(const frame of this.frames)if(frame.run===r&&(frame===f||s.archived)){

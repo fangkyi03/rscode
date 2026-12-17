@@ -263,3 +263,14 @@ test('a live message keeps its UUID and a rewind preview is read-only, scoped an
  assert.equal(readFileSync(file,'utf8'),'old\n');assert.equal((await run.rewindFiles(id)).canRewind,false)
  await assert.rejects(run.rewindFiles(id,preview.checkpoint),/检查点/)
 })
+
+test('rewind list pages by immutable user ID without leaking attachments or synthetic summary turns',async()=>{
+ const {rewindPoints}=await import('../src/history.ts')
+ const entries=Array.from({length:105},(_,i)=>({time:i,id:String(i),turn:String(i),mode:'agent' as const,model:'fixture',modelName:'fixture',message:{role:i%2?'assistant' as const:'user' as const,content:'attached data'},prompt:i===0?'':'question'+i,labels:['code.ts'],compact:i===4}))
+ const first=rewindPoints(entries);assert.equal(first.more,true);assert.equal(first.points.length,40)
+ entries.push({...entries[0],id:'new'})
+ const second=rewindPoints(entries,first.points.at(-1)!.id);assert.equal(second.more,false)
+ const points=[...first.points,...second.points];assert.equal(new Set(points.map(p=>p.id)).size,52)
+ assert.equal(points.at(-1)?.text,'code.ts');assert.ok(!points.some(p=>p.id==='4'||p.id==='new'||p.text.includes('attached data')))
+ assert.throws(()=>rewindPoints(entries,'missing'),/失效/)
+})

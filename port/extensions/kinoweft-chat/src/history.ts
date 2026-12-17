@@ -212,6 +212,20 @@ export function findMessages(entries:Entry[],query:string,bookmarks:boolean,offs
  }
  return {items,more:false}
 }
+// Page backwards by stable message ID, independent of the currently rendered transcript.
+export function rewindPoints(entries:Entry[],before=''){
+ const end=before?entries.findIndex(e=>e.id===before):entries.length
+ check(end>=0,'提问已失效，请重新打开会话')
+ const points=[]
+ for(let i=end-1;i>=0;i--){
+  const e=entries[i]
+  if(e.message.role!=='user'||e.compact)continue
+  if(points.length===40)return {points,more:true}
+  const label=e.prompt?.trim()||e.labels?.join('、')||'附件提问'
+  points.push({id:e.id,text:label.length>180?label.slice(0,179)+'…':label,time:e.time})
+ }
+ return {points,more:false}
+}
 export function previousQuestion(entries:Entry[],before:string){
  const end=before?entries.findIndex(e=>e.id===before):entries.length
  for(let i=end-1;i>=0;i--){

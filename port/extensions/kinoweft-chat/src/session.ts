@@ -208,14 +208,14 @@ export class Conversation {
     }
     return {checkpoint:version,canRewind:files.size>0,filesChanged:[...files.keys()],insertions,deletions}
   }
-  async rewind(id:string,action:RewindAction){
+  async rewind(id:string,action:RewindAction,checkpoint?:string){
     const s=this.session
     check(!this.disposed&&!this.running&&!this.queue.length&&!s.archived,'请先完成任务并清空队列')
     check(['code','fork','both','session'].includes(action),'未知回退操作')
     const index=s.entries.findIndex(e=>e.id===id&&e.message.role==='user');check(index>=0,'找不到该提问')
     if(action!=='fork')check(!this.svc.jobs.list(s.id).some(j=>j.state==='running'),'请先停止后台任务')
     if(action==='code'||action==='both'){
-      const done=await this.undo(undefined,s.entries[index].turn)
+      const done=checkpoint!==undefined?(await this.rewindFiles(id,checkpoint)).canRewind:await this.undo(undefined,s.entries[index].turn)
       if(!done||action==='code')return
     }
     check(!this.disposed&&!this.running&&!this.queue.length&&!s.archived,'会话已经变化，请重试')
