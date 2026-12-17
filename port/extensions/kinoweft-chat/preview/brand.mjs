@@ -187,9 +187,9 @@ export function brand(dir) {
           'Edits and deletes project files without asking',
           'Allows ordinary edits. Deletions and protected files still require approval',
         )
-        .replace(/\bClaude(?: |\\u00a0)Code\b/g, 'KinoWeft')
-        .replace(/\bClaude\b/g, 'KinoWeft')
-        .replace(/\bAnthropic\b/g, 'KinoWeft')
+        .replace(/\bClaude(?: |\\u00a0)Code\b/gi, 'KinoWeft')
+        .replace(/\bClaude\b/gi, 'KinoWeft')
+        .replace(/\bAnthropic\b/gi, 'KinoWeft')
         .replace(/claude\.ai/gi, 'kino-weft.local')
       if (raw !== text) replace(node, text)
     }
