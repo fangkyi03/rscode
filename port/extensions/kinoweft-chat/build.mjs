@@ -1,3 +1,4 @@
+import { buildHost } from './host-build.mjs'
 import { build } from 'esbuild'
 import { copyFile, mkdir, writeFile, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -11,7 +12,7 @@ async function buildRelease(){
   await copyFile('media/icon.png', 'dist/icon.png')
   const common = { bundle:true, target:'es2022', minify:true, legalComments:'eof', metafile:true, logLevel:'info', charset:'utf8' }
   const builds=await Promise.all([
-    build({ ...common, define:{'import.meta.dirname':'__dirname',KINOWEFT_CALLBACK_HTML:JSON.stringify(await readFile('../../../native/crates/kinoweft_ai/src/callback.html','utf8')),KINOWEFT_LOCAL_PREVIEW:'false',KINOWEFT_SERVICE:JSON.stringify('https://ide.kinocanvas.com')}, entryPoints:['src/extension.ts'], outfile:'dist/extension.cjs', format:'cjs', platform:'node', external:['vscode'] }),
+    buildHost({ ...common, define:{'import.meta.dirname':'__dirname',KINOWEFT_CALLBACK_HTML:JSON.stringify(await readFile('../../../native/crates/kinoweft_ai/src/callback.html','utf8')),KINOWEFT_LOCAL_PREVIEW:'false',KINOWEFT_SERVICE:JSON.stringify('https://ide.kinocanvas.com')}, entryPoints:['src/extension.ts'], outfile:'dist/extension.cjs', format:'cjs', platform:'node', external:['vscode'] }),
     build({ ...common, entryPoints:['webview/main.tsx'], outfile:'dist/chat.js', format:'iife', platform:'browser', jsx:'automatic', jsxImportSource:'preact' }),
     build({ ...common, entryPoints:['webview/mermaid.ts'], outfile:'dist/mermaid.js', format:'iife', platform:'browser' })
   ])

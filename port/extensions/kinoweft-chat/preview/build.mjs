@@ -1,3 +1,4 @@
+import { buildHost } from '../host-build.mjs'
 import { build } from 'esbuild'
 import { createHash } from 'node:crypto'
 import { homedir } from 'node:os'
@@ -75,7 +76,7 @@ export async function buildPreview() {
       target: 'es2022',
       outfile: join(dist, 'bridge.js'),
     })
-    await build({
+    await buildHost({
       entryPoints: ['src/extension.ts'],
       bundle: true,
       minifySyntax: true,
