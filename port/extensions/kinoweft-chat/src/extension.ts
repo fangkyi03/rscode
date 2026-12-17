@@ -20,12 +20,16 @@ import {imageAttachment} from './files.ts'
 import {usageAmount,check,err,effortFor,preferredEffort,modelKey,modes,required,isData,type Mode,type Session,type Action,type PublicState,type Model,type Profile,type Summary,type Attachment,type Approval,type PlanReview} from './types.ts'
 const viewType='kinoweft.session'
 declare const KINOWEFT_SERVICE:string
+declare const KINOWEFT_LOCAL_PREVIEW:boolean
 const mainView='kinoweft.chat'
 const resource=(ctx:vscode.ExtensionContext,...parts:string[])=>vscode.Uri.joinPath(ctx.extensionUri,...parts)
 function html(web:vscode.Webview,ctx:vscode.ExtensionContext){
   const src=(name:string)=>web.asWebviewUri(resource(ctx,'dist',name)).toString()
   const nonce=randomBytes(24).toString('base64')
-  return `<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${web.cspSource} data:; style-src ${web.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}'; font-src ${web.cspSource}; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"><meta name="viewport" content="width=device-width,initial-scale=1"><link href="${src('chat.css')}" rel="stylesheet"><title>KinoWeft AI Chat</title></head><body data-mermaid-src="${src('mermaid.js')}"><div id="app"><div class="boot" role="status">正在打开 AI 聊天…</div></div><script nonce="${nonce}" src="${src('chat.js')}"></script></body></html>`
+  const page=KINOWEFT_LOCAL_PREVIEW
+    ? `<body><div id="root">正在打开聊天…</div><script nonce="${nonce}" src="${src('bridge.js')}" data-entry="${src('index.js')}"></script></body>`
+    : `<body data-mermaid-src="${src('mermaid.js')}"><div id="app"><div class="boot" role="status">正在打开 AI 聊天…</div></div><script nonce="${nonce}" src="${src('chat.js')}"></script></body>`
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${web.cspSource} data:; style-src ${web.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}'; font-src ${web.cspSource}; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"><meta name="viewport" content="width=device-width,initial-scale=1"><link href="${src(KINOWEFT_LOCAL_PREVIEW?'index.css':'chat.css')}" rel="stylesheet"><title>KinoWeft AI Chat</title></head>${page}</html>`
 }
 type Frame={view?:vscode.WebviewView;focused?:boolean;restoreId?:string;web:vscode.Webview;panel?:vscode.WebviewPanel;run:Conversation;ready:boolean;at?:number;find?:AbortController;pending:Action[];showingHistory:boolean;gone?:boolean}
 class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.WebviewPanelSerializer,Services {

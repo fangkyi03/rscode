@@ -728,6 +728,8 @@
     "verify": "npm run check && npm test && npm run build && npm run test:ui",
     "test:worker": "node cli.mjs --local && node --experimental-strip-types --test tests/worker.mts",
     "build:local": "node build.mjs --local && node cli.mjs --release --local",
+    "start:local": "npm run build:local && bash preview/start-macos.sh",
+    "test:local-ui": "node build.mjs --local && node --test preview/chat.test.mjs",
     "pretest": "node cli.mjs --test"
   },
   "devDependencies": {
