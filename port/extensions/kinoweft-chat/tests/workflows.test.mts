@@ -166,3 +166,15 @@ test('session totals keep CNY and daily credits separate when a model changes wa
   assert.equal(usageAmount(entries[1].usage!),'¥0.1')
   assert.deepEqual(sessionUsage(entries),{free:23,paid:0.3,input_tokens:3,output_tokens:6,reasoning_tokens:0})
 })
+
+test('accepting a plan with edits enabled only changes permissions at execution',async t=>{
+ const {run,session,requests}=setup(t)
+ await run.submit(prompt('plan only','plan'))
+ const id=session.plan!.id
+ assert.equal(session.mode,'plan')
+ assert.throws(()=>run.reviewPlan('stale','execute','',true),/计划/)
+ assert.equal(session.mode,'plan')
+ await run.reviewPlan(id,'execute','',true)
+ assert.equal(session.mode,'edits');assert.equal(requests.length,2)
+ assert.ok(requests[1].tools.some(tool=>tool.name==='edit_file'))
+})

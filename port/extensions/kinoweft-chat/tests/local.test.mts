@@ -172,3 +172,23 @@ test('failed test attachments include diff output and redact sensitive test valu
  const detail=failureDetails({test:{label:'$(bug) parser'},message:{message:{value:'bad result'},expectedOutput:'expected',actualOutput:'password=private-text'}},'demo.test.ts:4')!
  assert.match(detail,/测试用例 parser/);assert.match(detail,/demo.test.ts:4/);assert.match(detail,/预期输出\nexpected/);assert.match(detail,/实际输出\npassword=\[已隐藏\]/);assert.doesNotMatch(detail,/private-text/);assert.equal(failureDetails({message:null}),undefined)
 })
+
+test('selected references resolve current file contents with workspace safeguards and no implicit reads', async t=>{
+ const {root,ctrl}=fixture(t)
+ const {fileAttachment,pickedFiles}=await import('../src/files.ts')
+ const {inputMessage}=await import('../src/turn.ts')
+ const reads:string[]=[]
+ const read=(name:string)=>{reads.push(name);return fileAttachment(root,name,ctrl.signal,rel=>rel==='sum file.ts'?'unsaved version':undefined)}
+ writeFileSync(join(root,'sum file.ts'),'on disk')
+ writeFileSync(join(root,'.env'),'private')
+ const text='explain @"sum file.ts" and @.env'
+ assert.deepEqual(await pickedFiles(text,[],[],read),[])
+ assert.deepEqual(await pickedFiles('removed',['sum file.ts'],[],read),[])
+ assert.deepEqual(reads,[])
+ const attachments=await pickedFiles(text,['sum file.ts','sum file.ts'],[],read)
+ const message=inputMessage({text,attachments,mode:'ask',model:modelKey(model),effort:'default'},model)
+ assert.match(message.content,/unsaved version/);assert.doesNotMatch(message.content,/on disk|private/)
+ assert.deepEqual(reads,['sum file.ts'])
+ await assert.rejects(pickedFiles(text,['.env'],[],read),/敏感/)
+ await assert.rejects(pickedFiles('@../outside',['../outside'],[],read),/无效/)
+})

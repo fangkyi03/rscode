@@ -16,7 +16,7 @@ import {Editor,chip,setting} from './editor.ts'
 import {Jobs,bundledCli} from './processes.ts'
 import {Conversation,type Services} from './session.ts'
 import {estimate,sessionUsage} from './turn.ts'
-import {imageAttachment} from './files.ts'
+import {imageAttachment,pickedFiles} from './files.ts'
 import {usageAmount,check,err,effortFor,preferredEffort,modelKey,modes,required,isData,type Mode,type Session,type Action,type PublicState,type Model,type Profile,type Summary,type Attachment,type Approval,type PlanReview} from './types.ts'
 const viewType='kinoweft.session'
 declare const KINOWEFT_SERVICE:string
@@ -526,6 +526,12 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
     const mode=!this.trusted||!r.model?.tools?'ask':match?(match[1] as Mode):s.mode==='ask'?'agent':s.mode;if(match)text=text.slice(match[0].length)
     const auto=this.automatic(r);check(!m.auto||auto?.id===m.auto,'选区已变化，请确认后重新发送')
     const attachments=[...r.attachments.filter(a=>!a.reference||hasReference(text,a.reference)),...r.rules]
+    if(KINOWEFT_LOCAL_PREVIEW&&Array.isArray(m.mentions)&&m.mentions.length){
+      const signal=this.lifetime.signal,model=s.model
+      const files=await pickedFiles(text,m.mentions,attachments,name=>this.bridge.attach(name,signal))
+      signal.throwIfAborted();check(!f.gone&&f.run===r&&this.active.get(s.id)===r&&s.model===model,'会话或模型已切换，请重新发送')
+      attachments.push(...files)
+    }
     if(r.usingMemory&&this.memory)attachments.push({id:randomUUID(),kind:'memory',label:'项目记忆',body:this.memory})
     const custom=text.match(/^\/([\w-]+)(?:\s+([\s\S]*))?$/)
     if(custom&&!match){
@@ -533,7 +539,7 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
       const skill=this.project.info.skills.find(v=>v.name===custom[1])
       if(def||skill){this.guard();attachments.push(await definitionAttachment(this.root,(def||skill)!,def?'command':'skill',custom[2]||''));check(f.run===r&&this.active.get(s.id)===r,'会话已经切换')}
     }
-    if(auto&&m.auto===auto.id)attachments.push(auto)
+    if(auto&&m.auto===auto.id&&!attachments.some(a=>a.path&&a.path===auto.path))attachments.push(auto)
     if(attachments.some(a=>a.kind!=='image'))this.guard()
     r.submit({text,attachments,mode,model:s.model,effort:s.effort});r.attachments=[];r.exclude='';this.post(f,{type:'accepted',session:s.id});this.push(f)
   }
@@ -590,6 +596,16 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
           throw e
         }break
       }
+      case 'reviewNotification':{
+        const waiting=()=>!f.gone&&f.run===r&&(r.pending?.id===id||s.plan?.id===id)
+        if(!waiting())break
+        const view='查看'
+        if(await vscode.window.showInformationMessage(s.plan?'KinoWeft 的计划等待审阅':'KinoWeft 有一项操作等待确认',view)===view&&waiting()){
+          if(f.panel)f.panel.reveal();else await this.focusSidebar()
+        }
+        break
+      }
+      case 'openWorkspaceFile':await this.bridge.openFile(required(m.path,4096));break
       case 'openSentFile':{
         const entry=item(),index=m.index
         check(entry.message.role==='user'&&typeof index==='number'&&Number.isSafeInteger(index)&&index>=0,'无效附件')
@@ -705,7 +721,7 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
       }
       case 'planReview':{
         const action=m.action;check(action==='execute'||action==='feedback'||action==='discuss','未知计划操作');check(this.profile,'请先登录')
-        check(typeof m.note==='string'&&m.note.length<=12000,'计划反馈过长');r.reviewPlan(id,action,m.note);break
+        check(typeof m.note==='string'&&m.note.length<=12000,'计划反馈过长');r.reviewPlan(id,action,m.note,m.acceptEdits===true);break
       }
       case 'removeComment':r.removeComment(id,required(m.comment));break
       case 'toolsConfig':await this.bridge.config();break

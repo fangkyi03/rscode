@@ -1,3 +1,4 @@
+import {hasReference,referenceName} from './references.ts'
 import {randomUUID} from 'node:crypto'
 import * as fs from 'node:fs/promises'
 import {constants} from 'node:fs'
@@ -63,6 +64,20 @@ export async function fileAttachment(root:string,name:string,signal:AbortSignal,
   if(mime)return imageAttachment(label,`data:image/${mime};base64,${(await readBytes(file,5_900_000)).toString('base64')}`)
   const body=unsaved?.(rel)??text(await readBytes(file,256*1024));check(Buffer.byteLength(body)<=256*1024,'附件超过 256 KB，请改用选区')
   return {id:randomUUID(),kind:'text',body,path:rel,label}
+}
+// Read only picker choices still present in this prompt. Resolving here keeps file
+// contents in the host, and avoids carrying a failed attachment into a later turn.
+export async function pickedFiles(text:string,choices:unknown,existing:Attachment[],read:(path:string)=>Promise<Attachment>){
+  check(Array.isArray(choices)&&choices.length<=128,'引用的文件过多')
+  const files:Attachment[]=[]
+  for(const name of new Set(choices)){
+    check(typeof name==='string'&&name.length<=4096&&!name.startsWith('terminal:'),'无效的文件引用')
+    if(!hasReference(text,referenceName(name))&&!hasReference(text,'@'+JSON.stringify(name)))continue
+    if(existing.some(item=>item.path===name||item.label===name))continue
+    check(existing.length+files.length<12,'最多添加 12 个附件')
+    files.push(await read(name))
+  }
+  return files
 }
 export function createDiff(file:string,before:string|null,after:string|null){return structuredPatch(before===null?'/dev/null':'a/'+file,after===null?'/dev/null':'b/'+file,before??'',after??'','','',{context:3})}
 export function diffText(e:Pick<Edit,'path'|'before'|'after'>){return formatPatch(createDiff(e.path,e.before,e.after))}

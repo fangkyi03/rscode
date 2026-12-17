@@ -16,6 +16,38 @@
     scope,
     launchCount = 0,
     switching
+  let lookup, stream
+  const choices = new Set()
+  let candidates = new Set()
+  const finishLookup = (items = []) => {
+    if (!lookup) return
+    const { send, timeout } = lookup
+    lookup = undefined
+    clearTimeout(timeout)
+    candidates = new Set(items)
+    send({
+      files: items.map((path) => ({
+        path,
+        name: path.split('/').filter(Boolean).at(-1),
+        type: path.endsWith('/') ? 'directory' : 'file',
+      })),
+    })
+  }
+  window.addEventListener('kinoweft-file-choice', ({ detail }) => {
+    if (!switching && candidates.has(detail)) choices.add(detail)
+  })
+  document.addEventListener('input', (event) => {
+    if (!choices.size || event.target.getAttribute?.('aria-label') !== 'Message input') return
+    const text = event.target.textContent
+    for (const name of choices) {
+      if (!text.includes('@' + name) && !text.includes('@' + JSON.stringify(name))) choices.delete(name)
+    }
+  })
+  const resetChoices = () => {
+    finishLookup()
+    candidates.clear()
+    choices.clear()
+  }
   const uid = () => crypto.randomUUID?.() || Math.random().toString(36).slice(2)
   const emit = (message) =>
     window.dispatchEvent(
@@ -96,7 +128,30 @@
       total_cost_usd: 0,
     })
   }
+  const streamEvent = (event) => io({ type: 'stream_event', parent_tool_use_id: null, event })
+  function finishStream() {
+    if (!stream) return
+    streamEvent({ type: 'content_block_stop', index: 0 })
+    streamEvent({ type: 'message_stop' })
+    stream = undefined
+  }
+  function updateStream() {
+    const text = state.stream || ''
+    if (stream && (!text || !text.startsWith(stream.text))) finishStream()
+    if (!text || stream?.text === text) return
+    if (!stream) {
+      stream = { text: '', id: uid() }
+      const message = reply({ id: stream.id }).message
+      streamEvent({ type: 'message_start', message: { ...message, content: [], stop_reason: null } })
+      streamEvent({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } })
+    }
+    const delta = text.slice(stream.text.length)
+    stream.text = text
+    streamEvent({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: delta } })
+  }
   function init() {
+    stream = undefined
+    resetChoices()
     const deferred = switching?.messages ?? []
     switching = undefined
     started = sending = false
@@ -123,21 +178,68 @@
     if (
       state.phase === 'idle' &&
       !state.error &&
-      !state.pending &&
+      !pending &&
       !deferred.some((m) => m.type === 'io_message')
     )
       result('', 0)
     for (const message of deferred) web(message)
   }
+  // The host persists completed tool calls together with their results. Replay
+  // them as tool blocks so their output remains separate from assistant prose.
+  function renderTool(row) {
+    let input
+    try {
+      input = JSON.parse(row.call || '{}')
+    } catch {
+      input = { arguments: row.call }
+    }
+    let name = row.tool || 'Tool'
+    if (name === 'read_file' && input.path) {
+      name = 'Read'
+      input = {
+        file_path: input.path,
+        offset: input.start,
+        limit: input.end ? input.end - (input.start || 1) + 1 : undefined,
+      }
+    } else if (name === 'run_command' && input.program && Array.isArray(input.args)) {
+      name = 'Bash'
+      input = {
+        command: [input.program, ...input.args]
+          .map((arg) => (/[^a-zA-Z0-9._/-]/.test(arg) ? JSON.stringify(arg) : arg))
+          .join(' '),
+      }
+    } else if (name === 'search') {
+      name = 'Grep'
+      input = { path: input.path, pattern: input.query, glob: input.pattern }
+    } else if (name === 'glob') name = 'Glob'
+    else if (name === 'edit_file' && input.path) {
+      name = 'Edit'
+      input = {
+        file_path: input.path,
+        old_string: input.old_text,
+        new_string: input.new_text,
+        replace_all: input.replace_all,
+      }
+    } else if (name === 'write_file' && input.path) {
+      name = 'Write'
+      input = { file_path: input.path, content: input.content }
+    }
+    const request = reply(row)
+    request.message.content = [{ type: 'tool_use', id: row.id, name, input }]
+    request.message.stop_reason = 'tool_use'
+    io(request)
+    const content = [{ type: 'tool_result', tool_use_id: row.id, content: row.text, is_error: !!row.error }]
+    io({ type: 'user', parent_tool_use_id: null, message: { role: 'user', content } })
+  }
   function sync() {
     if (!channel || switching) return
     if (state.phase !== 'idle') started = true
+    if (!state.stream) finishStream()
     for (const row of state.rows) {
       if (seen.has(row.id)) continue
       seen.add(row.id)
       if (row.role === 'assistant' && row.text) io(reply(row))
-      else if (row.role === 'tool')
-        io(reply({ ...row, text: `**${row.tool || 'Tool'}**\n\n${row.text.slice(0, 4000)}` }))
+      else if (row.role === 'tool') renderTool(row)
       else if (row.role === 'user' && !sending)
         io({
           type: 'user',
@@ -146,33 +248,55 @@
           message: { role: 'user', content: row.text },
         })
     }
-    if (state.pending && pending?.id !== state.pending.id) {
-      pending = state.pending
-      call(
-        'tool_permission_request',
-        {
-          toolName: pending.title,
-          inputs: { detail: pending.detail, ...(pending.diff ? { diff: pending.diff } : {}) },
-          toolUseId: pending.id,
-          suggestions: [],
-          suppressAlwaysAllowRule: true,
-        },
-        pending.id,
-      )
-    }
-    if (pending && !state.pending) {
-      emit({ type: 'cancel_request', targetRequestId: pending.id })
-      pending = null
-    }
+    updateStream()
+    syncApproval()
     if (state.error && lastError !== state.error) {
       io(reply({ text: state.error }))
       result(state.error)
-    } else if (started && state.phase === 'idle') result()
+    } else if (started && state.phase === 'idle' && !pending) result()
     lastError = state.error || ''
+  }
+  function syncApproval() {
+    const plan = state.phase === 'idle' && state.plan && state.rows.find((row) => row.id === state.plan.id)
+    const next = state.pending || (plan && { kind: 'plan', id: plan.id, detail: plan.text })
+    if (pending && (next?.id !== pending.id || next?.revision !== pending.revision)) {
+      const old = pending
+      pending = undefined
+      emit({ type: 'cancel_request', targetRequestId: old.requestId })
+    }
+    if (!next || pending) return
+    pending = { ...next, requestId: uid() }
+    let toolName = next.title
+    let inputs = { detail: next.detail, ...(next.diff ? { diff: next.diff } : {}) }
+    if (next.kind === 'question') {
+      toolName = 'AskUserQuestion'
+      const options = (next.choices || []).map((label) => ({ label, description: '' }))
+      inputs = { questions: [{ header: '选择', question: next.title, options, multiSelect: false }] }
+    } else if (next.kind === 'plan') {
+      toolName = 'ExitPlanMode'
+      inputs = { plan: next.detail }
+      started = true
+    } else if (next.kind === 'command' || next.kind === 'external') {
+      toolName = 'Bash'
+      const [command, ...description] = next.detail.split('\n')
+      inputs = { command, description: description.join('\n').trim() || next.title }
+    }
+    call(
+      'tool_permission_request',
+      {
+        toolName,
+        inputs,
+        toolUseId: next.id,
+        suggestions: [],
+        suppressAlwaysAllowRule: true,
+      },
+      pending.requestId,
+    )
   }
   function web(m) {
     if (m.type === 'close_channel') {
       if (channel === m.channelId) {
+        resetChoices()
         channel = ''
         switching = undefined
       }
@@ -208,7 +332,9 @@
       switching &&
       m.channelId === channel &&
       (m.type === 'io_message' ||
-        ['set_model', 'set_permission_mode', 'apply_settings', 'set_thinking_level'].includes(m.request?.type))
+        ['set_model', 'set_permission_mode', 'apply_settings', 'set_thinking_level'].includes(
+          m.request?.type,
+        ))
     ) {
       switching.messages.push(m)
       return
@@ -216,15 +342,32 @@
     if (
       m.type === 'response' &&
       pending &&
-      m.requestId === pending.id &&
+      !switching &&
+      !pending.answered &&
+      m.requestId === pending.requestId &&
       m.response?.type === 'tool_permission_response'
     ) {
       const decision = m.response.result
+      pending.answered = true
+      const allowed = decision?.behavior === 'allow'
+      if (pending.kind === 'plan') {
+        const note = decision?.typedFeedback || ''
+        const editMode = allowed && pending.acceptEdits === true
+        action('planReview', {
+          id: pending.id,
+          action: allowed ? 'execute' : note ? 'feedback' : 'discuss',
+          note,
+          acceptEdits: editMode,
+        })
+        return
+      }
+      const question = pending.kind === 'question'
+      const answer = decision?.updatedInput?.answers?.[pending.title]
       action('decide', {
         id: pending.id,
         revision: pending.revision,
-        approved: decision.behavior === 'allow',
-        note: decision.message,
+        approved: allowed && (!question || (typeof answer === 'string' && !!answer.trim())),
+        note: question ? answer : decision?.typedFeedback || decision?.message,
       })
       return
     }
@@ -243,7 +386,8 @@
             body: `data:${block.source.media_type};base64,${block.source.data}`,
           })
       sending = true
-      action('send', { text, auto: state.automatic?.id })
+      action('send', { text, auto: state.automatic?.id, mentions: [...choices] })
+      resetChoices()
       return
     }
     if (m.type !== 'request') return
@@ -251,7 +395,11 @@
       type = r.type
     const send = (extra) =>
       queueMicrotask(() =>
-        emit({ type: 'response', requestId: m.requestId, response: { type: type + '_response', ...extra } }),
+        emit({
+          type: 'response',
+          requestId: m.requestId,
+          response: { type: type + '_response', ...extra },
+        }),
       )
     switch (type) {
       case 'init':
@@ -264,6 +412,14 @@
         return send({ mcpServers: [] })
       case 'engine_ui_state':
         return send({ available: false })
+      case 'list_files_request': {
+        if (switching || (m.channelId && m.channelId !== channel)) return send({ files: [] })
+        finishLookup()
+        const request = uid()
+        lookup = { request, send, timeout: setTimeout(() => finishLookup(), 5000) }
+        action('files', { query: r.pattern || '', request })
+        return
+      }
       case 'list_sessions_request':
         queued.push(send)
         action('history', { query: '', request: 'panel' })
@@ -289,6 +445,10 @@
         return send({ applied: { model: model(), effort: state.effort } })
       case 'set_permission_mode':
         if (!['default', 'acceptEdits', 'plan'].includes(r.mode)) return send({ isDeclined: true })
+        if (pending?.kind === 'plan' && r.userInitiated === false) {
+          pending.acceptEdits = r.mode === 'acceptEdits'
+          break
+        }
         action('mode', { mode: { default: 'agent', acceptEdits: 'edits', plan: 'plan' }[r.mode] })
         break
       case 'apply_settings':
@@ -303,6 +463,9 @@
         break
       case 'logout':
         action('logout')
+        break
+      case 'open_file':
+        if (r.filePath) action('openWorkspaceFile', { path: r.filePath })
         break
       case 'open_session_changes':
         action('changes')
@@ -339,6 +502,14 @@
         break
       case 'get_status':
         return send({ status: state.phase })
+      case 'open_markdown_preview':
+        if (pending?.kind === 'plan' && r.content === pending.detail)
+          action('planDocument', { id: pending.id })
+        break
+      case 'show_notification':
+        if (pending && document.hidden) action('reviewNotification', { id: pending.id })
+        break
+      case 'close_plan_preview':
       case 'log_event':
       case 'first_week':
       case 'note_waiting_prompts':
@@ -398,6 +569,8 @@
         call('update_state', { state: config(), config: catalog() })
       if (old?.session.id !== state.session.id && channel) init()
       else sync()
+    } else if (m.type === 'files') {
+      if (lookup && m.request === lookup.request && m.session === state.session.id) finishLookup(m.items)
     } else if (m.type === 'history' && m.request === 'panel') {
       if (m.session && state.session.id !== m.session) return
       history = m.items
@@ -419,7 +592,10 @@
     } else if (m.type === 'snippet' || m.type === 'draft') call('insert_at_mention', { text: m.text })
     else if (m.type === 'notify' && channel) {
       io(reply({ text: m.text }))
-      if (sending) result(m.text)
+      if (pending?.answered) {
+        pending = undefined
+        syncApproval()
+      } else if (sending) result(m.text)
     }
   })
   action('ready')

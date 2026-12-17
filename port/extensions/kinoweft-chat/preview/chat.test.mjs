@@ -52,10 +52,13 @@ async function panel(t, width) {
   await page.goto('https://preview.invalid/')
   assert.deepEqual(await page.evaluate(() => sent.map((m) => m.type)), ['ready'])
   const update = (patch) =>
-    page.evaluate((state) => dispatchEvent(new MessageEvent('message', { data: { type: 'state', state } })), {
-      ...initial,
-      ...patch,
-    })
+    page.evaluate(
+      (state) => dispatchEvent(new MessageEvent('message', { data: { type: 'state', state } })),
+      {
+        ...initial,
+        ...patch,
+      },
+    )
   return { page, update }
 }
 
@@ -181,7 +184,9 @@ test('resume one workspace session once, restore its model and start another cle
   await page.getByText('Earlier answer', { exact: true }).waitFor()
   await page.getByLabel('Send message', { exact: true }).waitFor()
   assert.equal(await page.getByTitle('Switch model').innerText(), models[1].name)
-  assert.deepEqual(await page.evaluate(() => sent.filter((a) => a.type === 'load').map((a) => a.id)), ['two'])
+  assert.deepEqual(await page.evaluate(() => sent.filter((a) => a.type === 'load').map((a) => a.id)), [
+    'two',
+  ])
   await page.getByLabel('New session', { exact: true }).click()
   await page.waitForFunction(() => sent.some((a) => a.type === 'new' && a.session === 'two'))
   await update({ session: { ...initial.session, id: 'three' } })
@@ -231,16 +236,191 @@ test('model menu follows server order and refreshes without losing the draft', a
   const { page, update } = await panel(t, 410)
   const input = page.getByLabel('Message input', { exact: true })
   const menu = page.getByTitle('Switch model')
-  const names = async () => page.getByText(/^(GPT Test|Claude Sonnet|Gemini Test)$/).evaluateAll(nodes =>
-    nodes.filter(node => !node.closest('[title="Switch model"]')).map(node => node.textContent))
+  const names = async () =>
+    page
+      .getByText(/^(GPT Test|Claude Sonnet|Gemini Test)$/)
+      .evaluateAll((nodes) =>
+        nodes.filter((node) => !node.closest('[title="Switch model"]')).map((node) => node.textContent),
+      )
   await update({})
   await input.fill('keep this draft')
   await menu.click()
   await page.getByText('Claude Sonnet', { exact: true }).waitFor()
-  assert.deepEqual(await names(), models.map(m => m.name))
+  assert.deepEqual(
+    await names(),
+    models.map((m) => m.name),
+  )
   await update({ models: [models[0], models[2]], catalogVersion: 2 })
   await page.getByText('Claude Sonnet', { exact: true }).waitFor({ state: 'hidden' })
   assert.deepEqual(await names(), ['GPT Test', 'Gemini Test'])
   await page.keyboard.press('Escape')
   assert.equal(await input.innerText(), 'keep this draft')
+})
+
+test('only a confirmed picker choice accompanies a prompt, once and only in this session', async (t) => {
+  const { page, update } = await panel(t, 390)
+  await update({})
+  const input = page.getByLabel('Message input', { exact: true })
+  await input.fill('explain @sum')
+  await page.waitForFunction(() => sent.some((a) => a.type === 'files' && a.query === 'sum'))
+  const request = await page.evaluate(() => sent.findLast((a) => a.type === 'files').request)
+  await page.evaluate((request) => {
+    for (const [session, items] of [
+      ['other', ['wrong.ts']],
+      ['one', ['src/sum file.ts', 'src/sum-old.ts']],
+    ])
+      dispatchEvent(new MessageEvent('message', { data: { type: 'files', session, request, items } }))
+  }, request)
+  await page.getByRole('option').filter({ hasText: 'sum file.ts' }).click()
+  assert.match(await input.innerText(), /@"src\/sum file.ts"/)
+  await input.press('Enter')
+  await page.waitForFunction(() => sent.some((a) => a.type === 'send'))
+  assert.deepEqual(await page.evaluate(() => sent.find((a) => a.type === 'send').mentions), [
+    'src/sum file.ts',
+  ])
+  await update({ phase: 'thinking' })
+  await update({ rows: [{ role: 'assistant', id: 'a', text: 'read it' }] })
+  await page.getByLabel('Send message', { exact: true }).waitFor()
+  await input.fill('pasted @"src/sum file.ts" here')
+  await input.press('Enter')
+  await page.waitForFunction(() => sent.filter((a) => a.type === 'send').length === 2)
+  assert.deepEqual(await page.evaluate(() => sent.findLast((a) => a.type === 'send').mentions), [])
+})
+
+test('streaming shows deltas before persistence, keeps draft and finalizes just once', async (t) => {
+  const { page, update } = await panel(t, 390)
+  await update({})
+  const input = page.getByLabel('Message input', { exact: true })
+  await input.fill('question')
+  await input.press('Enter')
+  await page.waitForFunction(() => sent.some((a) => a.type === 'send'))
+  const rows = [{ role: 'user', id: 'u', text: 'question' }]
+  const write = (stream) => update({ phase: 'streaming', stream, rows })
+  await write('early portion')
+  await page.getByText('early portion', { exact: true }).first().waitFor()
+  await input.fill('next draft')
+  await write('early portion')
+  await write('early portion and final')
+  const text = 'early portion and final'
+  await page.getByText(text, { exact: true }).first().waitFor()
+  rows.push({ role: 'assistant', id: 'a', text })
+  await update({ rows, phase: 'streaming', stream: '' })
+  await update({ rows, phase: 'idle' })
+  await page.getByLabel('Send message', { exact: true }).waitFor()
+  assert.equal(await page.getByText(text, { exact: true }).count(), 1)
+  assert.equal(await input.innerText(), 'next draft')
+})
+
+async function requestReview(t) {
+  const { page, update } = await panel(t, 430)
+  await update({})
+  const input = page.getByLabel('Message input', { exact: true })
+  await input.fill('review')
+  await input.press('Enter')
+  await page.waitForFunction(() => sent.some((a) => a.type === 'send'))
+  await update({ phase: 'thinking' })
+  return { page, update }
+}
+
+test('terminal permission shows the command, refuses a request and approves a later revision', async (t) => {
+  const { page, update } = await requestReview(t)
+  const pending = { kind: 'command', id: 'cmd1', title: '运行终端命令', detail: 'npm test\n工作目录 demo' }
+  await update({ phase: 'approval', pending })
+  await page.getByText('npm test', { exact: false }).first().waitFor()
+  await page.getByRole('button', { name: /No$/ }).click()
+  await page.waitForFunction(() => sent.some((a) => a.type === 'decide'))
+  await update({ phase: 'tool' })
+  await update({
+    phase: 'approval',
+    pending: { ...pending, id: 'cmd2', revision: 2, detail: 'npm run check' },
+  })
+  await page.getByText('npm run check', { exact: false }).first().waitFor()
+  await page.keyboard.press('Enter')
+  await page.waitForFunction(() => sent.filter((a) => a.type === 'decide').length === 2)
+  assert.deepEqual(
+    await page.evaluate(() =>
+      sent.filter((a) => a.type === 'decide').map((a) => [a.session, a.id, a.approved, a.revision]),
+    ),
+    [
+      ['one', 'cmd1', false, undefined],
+      ['one', 'cmd2', true, 2],
+    ],
+  )
+})
+
+test('ask_user returns the chosen answer to the waiting tool', async (t) => {
+  const { page, update } = await requestReview(t)
+  await update({
+    phase: 'approval',
+    pending: { kind: 'question', title: '用哪种语言？', choices: ['中文', '英文'], id: 'ask' },
+  })
+  await page.getByText('英文', { exact: true }).click()
+  await page.getByText('Submit answers', { exact: true }).click()
+  await page.waitForFunction(() => sent.some((a) => a.type === 'decide'))
+  const choice = await page.evaluate(() => sent.find((a) => a.type === 'decide'))
+  assert.equal(choice.note, '英文')
+  assert.equal(choice.approved, true)
+})
+
+for (const [label, action, auto] of [
+  ['manually approve edits', 'execute', false],
+  ['auto-accept edits', 'execute', true],
+  ['keep planning', 'discuss', false],
+  ['feedback', 'feedback', false],
+])
+  test(`plan review routes ${label} to the active plan`, async (t) => {
+    const { page, update } = await requestReview(t)
+    const rows = [{ role: 'assistant', id: 'p1', text: 'Plan one step' }]
+    await update({
+      phase: 'idle',
+      rows,
+      session: { ...initial.session, mode: 'plan' },
+      plan: { id: 'p1', comments: [] },
+    })
+    await page.getByText('Accept this plan?', { exact: false }).waitFor()
+    if (action === 'feedback') {
+      const note = page.getByLabel('Tell KinoWeft what to do instead')
+      await note.fill('Revise it')
+      await note.press('Enter')
+    } else await page.getByText(label, { exact: false }).first().click()
+    await page.waitForFunction(() => sent.some((a) => a.type === 'planReview'))
+    const actions = await page.evaluate(() =>
+      sent.filter((a) => a.type === 'planReview' || a.type === 'mode'),
+    )
+    assert.deepEqual(actions, [
+      {
+        type: 'planReview',
+        session: 'one',
+        id: 'p1',
+        action,
+        acceptEdits: auto,
+        note: action === 'feedback' ? 'Revise it' : '',
+      },
+    ])
+    await update({ phase: action === 'discuss' ? 'idle' : 'thinking', rows })
+  })
+
+test('read results appear in a tool row with a working workspace link instead of assistant text', async (t) => {
+  const { page, update } = await requestReview(t)
+  const rows = [
+    {
+      role: 'tool',
+      tool: 'read_file',
+      id: 'read1',
+      call: JSON.stringify({ path: 'src/sum.ts' }),
+      text: 'const rawContent = 1',
+    },
+  ]
+  await update({ phase: 'tool', rows })
+  await page.getByText('sum.ts', { exact: false }).first().waitFor()
+  rows.push({ role: 'assistant', id: 'a', text: 'All done' })
+  await update({ rows })
+  await page.getByText('All done', { exact: true }).first().waitFor()
+  await page.getByText('sum.ts', { exact: false }).first().click()
+  await page.waitForFunction(() => sent.some((a) => a.type === 'openWorkspaceFile'))
+  assert.equal(
+    await page.evaluate(() => sent.find((a) => a.type === 'openWorkspaceFile').path),
+    'src/sum.ts',
+  )
+  assert.doesNotMatch(await page.locator('body').innerText(), /rawContent/)
 })

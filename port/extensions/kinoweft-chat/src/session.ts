@@ -154,7 +154,7 @@ export class Conversation {
     plan.comments.push({start,end,id:randomUUID(),text:required(text,2000).trim()});this.save()
   }
   removeComment(id:string,comment:string){const {plan}=this.currentPlan(id);plan.comments=plan.comments.filter(c=>c.id!==comment);this.save()}
-  reviewPlan(id:string,action:'execute'|'feedback'|'discuss',feedback=''){
+  reviewPlan(id:string,action:'execute'|'feedback'|'discuss',feedback='',acceptEdits=false){
     const {plan,entry}=this.currentPlan(id),s=this.session
     const notes=[...plan.comments.map(c=>`第 ${c.start}${c.end===c.start?'':'–'+c.end} 行 · ${c.text}`),feedback.trim()].filter(Boolean).join('\n')
     check(action==='execute'||action==='feedback'||action==='discuss','未知计划操作')
@@ -167,7 +167,7 @@ export class Conversation {
     const text=action==='execute'?'请按已确认的计划逐步实施，完成后验证结果。':'请根据以下反馈修订计划，返回完整的新计划，等待我确认。\n'+notes
     s.plan=undefined
     try{
-      const prompt:Prompt={text,mode:action==='execute'?'agent':'plan',model:s.model,effort:s.effort,attachments:[]}
+      const prompt:Prompt={text,mode:action==='execute'?(acceptEdits?'edits':'agent'):'plan',model:s.model,effort:s.effort,attachments:[]}
       // A narrower model can drop a long earlier turn. Include its approved plan if it would disappear.
       const model=this.model
       if(model){

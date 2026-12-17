@@ -50,6 +50,21 @@ export function brand(dir) {
     edits.push({ start: node.getStart(ast), end: node.end, text })
   }
   function visit(node) {
+    // The pinned UI normally emits only plain text. Report actual picker commits
+    // separately so typing or pasting an @path cannot grant a workspace read.
+    if (
+      ts.isPropertyAssignment(node) &&
+      node.name.getText(ast) === 'onFileSelect' &&
+      node.initializer.getText(ast) === 'Gr'
+    ) {
+      return replace(
+        node.initializer,
+        `(file,expand,lines)=>{
+        Gr(file,expand,lines)
+        if (!(expand && file.type==='directory')) window.dispatchEvent(new CustomEvent('kinoweft-file-choice',{detail:file.path}))
+      }`,
+      )
+    }
     if (ts.isVariableDeclaration(node)) {
       const name = node.name.getText(ast)
       if (name === 'c0') return replace(node.initializer, wordmark)
@@ -75,13 +90,16 @@ export function brand(dir) {
         )
       )
         return
-      const text = raw.replace(/\bClaude(?: |\\u00a0)Code\b/g, 'KinoWeft').replace(/\bClaude\b/g, 'KinoWeft')
+      const text = raw
+        .replace(/\bClaude(?: |\\u00a0)Code\b/g, 'KinoWeft')
+        .replace(/\bClaude\b/g, 'KinoWeft')
       if (raw !== text) replace(node, text)
     }
     ts.forEachChild(node, visit)
   }
   visit(ast)
   assert.equal(edits.filter((e) => e.text === `[${layers}]`).length, 2)
+  assert.equal(edits.filter((e) => e.text.includes('kinoweft-file-choice')).length, 1)
   let out = '',
     last = 0
   for (const e of edits) {

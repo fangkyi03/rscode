@@ -7,7 +7,7 @@ export function PlanReview({s,send,toggle}:Props&{toggle:(name:string)=>void}){
  const [feedback,edit]=useState('')
  const {id,comments}=s.plan!,model=s.models.find(m=>modelKey(m)===s.session.model)
  const revise=!!feedback.trim()||!!comments.length
- const apply=(action:string)=>send('planReview',{id,action,note:feedback})
+ const apply=(action:string,acceptEdits=false)=>send('planReview',{id,action,note:feedback,acceptEdits})
  const canExecute=s.trusted&&model?.tools&&s.cliReady!==false
  return <section aria-label="审阅计划" class="approval plan-review">
   <div class="inline"><strong><BookOpen/>审阅计划</strong><span class="spacer"/><button onClick={()=>send('planDocument',{id})}>查看计划</button></div>
@@ -16,6 +16,7 @@ export function PlanReview({s,send,toggle}:Props&{toggle:(name:string)=>void}){
   <textarea aria-label="计划反馈" placeholder="告诉我需要调整的地方…" class="query" rows={2} value={feedback} maxLength={12000} onInput={e=>edit(e.currentTarget.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.isComposing&&!e.shiftKey&&revise){e.preventDefault();apply('feedback')}}}/>
   <div class="review-tools"><button onClick={()=>toggle('model')}>{model?.name??'选择模型'}<ChevronDown/></button><button onClick={()=>toggle('effort')}>{effortLabels[s.effort]}<ChevronDown/></button></div>
   {!revise&&!canExecute&&<small>{!s.trusted?'执行前需信任工作区':!model?.tools?'请选择支持工具的模型':'执行前需安装本地 CLI'}</small>}
+  {!revise&&canExecute&&<button onClick={()=>apply('execute',true)}>执行计划并自动接受普通文件编辑</button>}
   <div class="inline"><button onClick={()=>apply('discuss')}>继续讨论</button>{revise?<button class="primary" onClick={()=>apply('feedback')}><MessageSquarePlus/>发送反馈</button>:<button class="primary" disabled={!canExecute} onClick={()=>apply('execute')}><Check/>按计划执行</button>}</div>
  </section>
 }
