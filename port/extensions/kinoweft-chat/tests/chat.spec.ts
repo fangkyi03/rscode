@@ -702,3 +702,20 @@ test('permissions load, validate, save, and delete in a narrow panel',async({pag
  expect(await respond('permissionChange',{rules:[],version:'3'})).toMatchObject({...item,remove:true,version:'2'})
  await expect(del).toHaveCount(0);expect(await actions(page,'send')).toHaveLength(0)
 })
+
+test('MCP project editor keeps a rejected draft, supports removal and fits at 280px',async({page})=>{
+ await page.setViewportSize({width:280,height:720});await setup(page)
+ const project={...base.project!,configVersion:'missing'}
+ await state(page,{project});const input=page.getByLabel('聊天输入框');await input.fill('/mcp');await input.press('Enter')
+ await page.getByText('＋ 添加 MCP 服务').click()
+ await page.getByLabel('服务名称').fill('demo');await page.getByLabel('启动程序').fill('node');await page.getByLabel('命令参数').fill('my file.js\n--verbose')
+ expect(await page.locator('.kw-mcp-edit').evaluate(el=>el.scrollWidth<=el.clientWidth)).toBeTruthy()
+ const reply=async(error?:string)=>page.evaluate(error=>{const last=(window as any).out.filter((m:Action)=>m.type==='changeMcp').at(-1);dispatchEvent(new MessageEvent('message',{data:{type:'panelResult',request:last.panelRequest,error}}))},error)
+ await page.getByText('保存服务').click();await expect(page.getByText('等待确认…')).toBeDisabled()
+ expect((await actions(page,'changeMcp'))[0]).toMatchObject({name:'demo',args:['my file.js','--verbose'],version:'missing',remove:false})
+ await reply('拒绝保存');await expect(page.getByText('拒绝保存')).toBeVisible();await expect(page.getByLabel('服务名称')).toHaveValue('demo')
+ await page.getByText('保存服务').click();await state(page,{project:{...project,configVersion:'v2'},toolNames:['mcp:demo']});await reply()
+ await page.getByLabel('移除 MCP 服务 demo').click();await page.getByText('确认移除').click()
+ expect((await actions(page,'changeMcp'))[2]).toMatchObject({name:'demo',version:'v2',remove:true})
+ await reply();expect(await actions(page,'send')).toHaveLength(0);expect(await actions(page,'inspectTool')).toHaveLength(0)
+})

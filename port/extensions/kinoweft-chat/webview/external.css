@@ -8,3 +8,10 @@
 .kw-service summary {cursor:pointer;color:var(--accent)}
 .kw-service details>div {padding:7px 0 0 12px}
 .kw-service details {max-height:32vh;overflow:auto}
+.kw-tools .kw-add-service,.kw-mcp-edit button[type=button]{justify-self:start;color:var(--vscode-textLink-foreground,var(--accent));border:none;background:none;padding:4px 0;font:inherit;cursor:pointer}
+.kw-mcp-edit label{display:grid;grid-template-columns:minmax(0,1fr);gap:4px;font-size:12px;min-width:0}
+.kw-mcp-edit input,.kw-mcp-edit textarea{box-sizing:border-box;min-width:0;width:100%;padding:6px 8px;border:1px solid var(--vscode-input-border,#8886);border-radius:5px;font:inherit;background:var(--vscode-input-background,#8881);color:var(--vscode-input-foreground,inherit);resize:vertical}
+.kw-mcp-edit :is(input,textarea):focus{outline:1px solid var(--vscode-focusBorder,var(--accent));outline-offset:1px}
+.kw-mcp-edit [role=alert]{color:var(--vscode-errorForeground,#e86f56)}
+.kw-mcp-edit .primary{color:var(--vscode-button-foreground,white);background:var(--vscode-button-background,var(--accent));padding:7px 12px}
+.kw-mcp-edit button:disabled{opacity:.55;cursor:default}

@@ -1,3 +1,4 @@
+import {changeMcp,toolsPath} from './mcp-config.ts'
 import {spinnerVerbs,transcriptPixels} from './preferences.ts'
 import {enabledTools,setToolEnabled} from './external.ts'
 import {adjacentSession,sessionIndex,type SessionOperation} from './sessions.ts'
@@ -307,7 +308,7 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
     web.options={enableScripts:true,enableCommandUris:false,localResourceRoots:[resource(this.ctx,'dist')]}
     const listener=web.onDidReceiveMessage((m:unknown)=>{
       if(!isData(m)||typeof m.type!=='string')return
-      const request=(KINOWEFT_LOCAL_PREVIEW||m.type==='permissionList'||m.type==='permissionChange')&&typeof m.panelRequest==='string'?m.panelRequest:undefined
+      const request=(KINOWEFT_LOCAL_PREVIEW||m.type==='permissionList'||m.type==='permissionChange'||m.type==='changeMcp')&&typeof m.panelRequest==='string'?m.panelRequest:undefined
       const generation=this.generation
       const reply=(error?:string,result?:unknown)=>{
         if(generation!==this.generation||this.disposed||f.gone)return
@@ -887,6 +888,21 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
       case 'outputStyle':{
         check(m.value==='default'||m.value==='concise'||m.value==='explanatory','无效的输出风格');s.outputStyle=m.value
         if(s.revision&&!r.running)r.save();else r.notify();break
+      }
+      case 'changeMcp':{
+        const gen=this.generation
+        const guard=()=>{
+          check(!this.disposed&&!f.gone&&gen===this.generation&&f.run===r&&this.active.get(s.id)===r&&!s.archived,'会话已变化，请重新打开 MCP 设置')
+          this.guard(toolsPath);this.ensureIdle(r)
+          check(!this.loading&&!this.project.info.configError&&!!m.version&&this.project.info.configVersion===m.version,'请重新扫描工作区工具配置')
+        }
+        const result=await changeMcp(this.root,m,guard,async detail=>
+          await vscode.window.showWarningMessage(m.remove?'移除项目 MCP 服务？':'添加项目 MCP 服务？',{modal:true,detail},'确认')==='确认')
+        if(this.disposed||gen!==this.generation)return
+        this.project.info.configVersion=result.version
+        this.project.configured=this.configured=result.configured
+        for(const run of this.active.values())run.inspection.reset()
+        this.broadcast();break
       }
       case 'toolEnabled':{
         this.guard();this.ensureIdle(r);check(typeof m.value==='boolean','开关状态无效')

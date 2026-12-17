@@ -1,3 +1,4 @@
+import {configVersion,toolsPath} from './mcp-config.ts'
 import {opendir,stat} from 'node:fs/promises'
 import {randomUUID} from 'node:crypto'
 import {readBytes,safePath,text} from './files.ts'
@@ -62,11 +63,12 @@ export async function discoverProject(root:string):Promise<Catalog>{
  for(const p of rules.slice(0,48))try{const f=await stat(await safePath(root,p));if(f.isFile()&&f.size>0&&f.size<=64000)info.rules.push(p)}catch{}
  let configured:string[]=[]
  let config=''
- try{config=await safePath(root,'.kinoweft/tools.json')}catch(e){
+ try{config=await safePath(root,toolsPath)}catch(e){
+   if(e instanceof Error&&e.message==='文件不存在')info.configVersion='missing'
    if(!(e instanceof Error&&e.message==='文件不存在'))info.configError='无法安全读取 .kinoweft/tools.json，请检查文件类型和权限。'
  }
  if(config)try{
-   const cfg=JSON.parse(text(await readBytes(config,256*1024)))
+   const body=text(await readBytes(config,256*1024)),cfg=JSON.parse(body)
    check(isData(cfg),'工具配置应为 JSON 对象')
    if(cfg.hooks!==undefined){
      check(Array.isArray(cfg.hooks)&&cfg.hooks.length<=32,'hooks 应为最多 32 项的数组')
@@ -77,7 +79,7 @@ export async function discoverProject(root:string):Promise<Catalog>{
        info.hooks.push(`${hook.event}${hook.tool?' · '+hook.tool:''} · ${redact(hook.program)}`)
      }
    }
-   configured=configuredTools(cfg)
+   configured=configuredTools(cfg);info.configVersion=configVersion(body)
  }catch{info.configError='工具或 Hook 配置无效，请检查 .kinoweft/tools.json';info.hooks=[];hooks.length=0}
  return {info,hooks,configured}
 }

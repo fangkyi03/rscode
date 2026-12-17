@@ -1248,3 +1248,22 @@ test('permission dialog adds and removes a persisted rule only after host confir
   await page.getByText('Deny (0)',{exact:true}).waitFor()
   assert.equal(await page.evaluate(()=>sent.some(m=>m.type==='send')),false)
 })
+
+test('MCP project editor returns to the list with Escape, waits for the host and never starts a program',async t=>{
+  const {page,update}=await panel(t,290)
+  const project={...sampleChat.project,configVersion:'missing'}
+  await update({...sampleChat,project});await slash(page,'/mcp')
+  const dialog=page.locator('dialog[open]')
+  await dialog.getByText('＋ 添加 MCP 服务').click()
+  await dialog.getByLabel('服务名称').press('Escape')
+  await dialog.getByText('＋ 添加 MCP 服务').click()
+  await dialog.getByLabel('服务名称').fill('local');await dialog.getByLabel('启动程序').fill('node')
+  await dialog.getByLabel('命令参数').fill('test server.js\n--stdio');await dialog.getByText('保存服务').click()
+  const action=await page.evaluate(()=>sent.find(m=>m.type==='changeMcp'))
+  assert.deepEqual(action.args,['test server.js','--stdio']);assert.equal(action.session,'one')
+  await update({...sampleChat,project:{...project,configVersion:'changed'},toolNames:['mcp:local']})
+  await page.evaluate(request=>dispatchEvent(new MessageEvent('message',{data:{type:'panelResult',request}})),action.panelRequest)
+  await dialog.getByLabel('移除 MCP 服务 local').click();await dialog.getByText('确认移除').click()
+  assert.equal(await page.evaluate(()=>sent.filter(m=>m.type==='changeMcp').at(-1).remove),true)
+  assert.equal(await page.evaluate(()=>sent.some(m=>['send','inspectTool'].includes(m.type))),false)
+})
