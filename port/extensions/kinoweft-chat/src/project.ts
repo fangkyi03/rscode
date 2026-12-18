@@ -102,7 +102,7 @@ export function taskPlan(data:Data):Todo[]{
  })
 }
 export async function runHooks(env:Environment|undefined,event:HookEvent,tool?:string){
- if(!env||!['agent','edits'].includes(env.mode))return
+ if(!env||!['agent','edits','bypass'].includes(env.mode))return
  for(const hook of env.hooks??[]){
    if(hook.event!==event||hook.tool&&hook.tool!==tool)continue
    env.guard();env.signal.throwIfAborted()

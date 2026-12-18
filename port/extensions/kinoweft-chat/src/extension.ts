@@ -1,4 +1,5 @@
 import {changeMcp,toolsPath} from './mcp-config.ts'
+import {ensureObscura} from './obscura.ts'
 import {spinnerVerbs,transcriptPixels} from './preferences.ts'
 import {enabledTools,setToolEnabled} from './external.ts'
 import {adjacentSession,sessionIndex,type SessionOperation} from './sessions.ts'
@@ -102,6 +103,7 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
     try{
       const cli=await ensureCli(KINOWEFT_SERVICE,this.ctx.globalStorageUri.fsPath)
       this.jobs.setCli(cli);this.cliReady=this.jobs.available()
+      if(this.cliReady)this.transport=this.network()
     }catch(e){
       this.cliReady=false
       this.cloudError=err(e)
@@ -157,9 +159,10 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
     await this.ctx.workspaceState.update(this.closed(),undefined)
   }
   private async restore(){
-    const gen=this.generation,gateway=this.transport.gateway
+    const gen=this.generation
     this.auth={stage:'restoring'};this.cloudError='';this.broadcast()
     await this.prepareCli()
+    const gateway=this.transport.gateway
     const current=()=>gen===this.generation&&!this.disposed
     try{
       const restored=await gateway.restore()
@@ -900,6 +903,25 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
       case 'outputStyle':{
         check(m.value==='default'||m.value==='concise'||m.value==='explanatory','无效的输出风格');s.outputStyle=m.value
         if(s.revision&&!r.running)r.save();else r.notify();break
+      }
+      case 'setupObscura':{
+        const gen=this.generation
+        const guard=()=>{
+          check(!this.disposed&&!f.gone&&gen===this.generation&&f.run===r&&this.active.get(s.id)===r&&!s.archived,'会话已变化，请重新打开 MCP 设置')
+          this.guard(toolsPath);this.ensureIdle(r)
+          check(!this.loading&&!this.project.info.configError,'请先扫描工作区工具配置')
+        }
+        guard()
+        this.tip(f,'正在检查/下载 Obscura（纯 Rust 无头浏览器）…')
+        const bin=await ensureObscura(this.ctx.globalStorageUri.fsPath)
+        const result=await changeMcp(this.root,{name:'browser',remove:false,version:this.project.info.configVersion??'missing',program:bin,args:['mcp']},guard,async detail=>
+          await vscode.window.showWarningMessage('启用内置浏览器（Obscura MCP）？',{modal:true,detail},'确认')==='确认')
+        if(this.disposed||gen!==this.generation)return
+        this.project.info.configVersion=result.version
+        this.project.configured=this.configured=result.configured
+        for(const run of this.active.values())run.inspection.reset()
+        this.tip(f,'已启用 Obscura 浏览器能力，Agent 可直接调用。')
+        this.broadcast();break
       }
       case 'changeMcp':{
         const gen=this.generation

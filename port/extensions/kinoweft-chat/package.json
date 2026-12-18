@@ -44,14 +44,14 @@
         {
           "id": "kinoweft",
           "title": "KinoWeft",
-          "icon": "$(comment-discussion)"
+          "icon": "media/activity-icon.svg"
         }
       ],
       "activitybar": [
         {
           "id": "kinoweftSessions",
           "title": "KinoWeft",
-          "icon": "$(comment-discussion)"
+          "icon": "media/activity-icon.svg"
         }
       ]
     },
@@ -673,14 +673,16 @@
           "enum": [
             "agent",
             "edits",
+            "bypass",
             "plan"
           ],
           "default": "agent",
           "scope": "application",
-          "description": "新会话的默认模式。允许编辑模式仍需确认删除、运行命令和外部工具。",
+          "description": "新会话的默认模式。允许编辑模式仍需确认删除、运行命令和外部工具；跳过确认模式会自动放行。",
           "enumDescriptions": [
             "修改文件、执行命令前确认",
             "自动接受普通文件编辑，执行命令仍需确认",
+            "自动允许读取、编辑、命令与外部工具（仅建议可信工作区）",
             "先读取项目并制定计划"
           ]
         },

@@ -1,4 +1,4 @@
-export const modes = {agent:'手动',edits:'接受编辑',plan:'计划',ask:'只读'} as const
+export const modes = {agent:'手动',edits:'接受编辑',bypass:'跳过确认',plan:'计划',ask:'只读'} as const
 export type Mode=keyof typeof modes
 export const effortLabels = {default:'自动',none:'关闭',minimal:'极低',low:'低',medium:'中',high:'高',xhigh:'超高',max:'最大'} as const
 export type Effort=keyof typeof effortLabels

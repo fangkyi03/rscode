@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
+  <!-- Antenna -->
+  <rect x="11" y="2" width="2" height="3" rx="0.5"/>
+  <!-- Ears -->
+  <rect x="3" y="6" width="3" height="2" rx="0.5"/>
+  <rect x="18" y="6" width="3" height="2" rx="0.5"/>
+  <!-- Head with cutout eyes and mouth -->
+  <path fill-rule="evenodd" clip-rule="evenodd" d="M5 5h14v11h-2v2h-2v3h-2v-3h-2v3H9v-3H7v-2H5V5zm3 4v3h2.5V9H8zm5.5 0v3H16V9h-2.5zM10 13.5v1.5h4v-1.5h-4z"/>
+  <!-- Arms -->
+  <rect x="2" y="10" width="2" height="4" rx="0.5"/>
+  <rect x="20" y="10" width="2" height="4" rx="0.5"/>
+</svg>

@@ -31,7 +31,7 @@ export class ToolInspection {
   }, notify: () => void, approve: (command: string) => Promise<boolean>) {
     const verify = () => {
       host.guard('.kinoweft/tools.json')
-      check(host.trusted && !s.archived && ['agent', 'edits'].includes(s.mode), '当前模式不允许启动 MCP 服务')
+      check(host.trusted && !s.archived && ['agent', 'edits', 'bypass'].includes(s.mode), '当前模式不允许启动 MCP 服务')
       check(key.startsWith('mcp:') && enabledTools(s, host.configured).includes(key), 'MCP 服务未启用')
     }
     verify()
@@ -43,7 +43,7 @@ export class ToolInspection {
     let declined = false
     try {
       const raw = await host.jobs.invoke({
-        name: 'mcp', mode: s.mode, session: s.id, root: host.root, signal, notify,
+        name: 'mcp', mode: s.mode === 'bypass' ? 'edits' : s.mode, session: s.id, root: host.root, signal, notify,
         args: { server: key.slice(4), tool: 'tools/list', input: {} },
         confirm: async proposal => {
           signal.throwIfAborted()

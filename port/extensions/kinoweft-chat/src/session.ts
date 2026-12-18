@@ -67,7 +67,7 @@ export class Conversation {
     const svc=this.svc,transport=shared??withBudget(svc.transport,svc.maxPoints)
     const env:Environment|undefined=svc.trusted?{root:svc.root,history:svc.history,jobs:svc.jobs,session:this.session.id,turn:randomUUID(),mode:prompt.mode,signal,approve:this.approve,guard:svc.guard,saveTarget:svc.saveTarget,notify:()=>this.notify(),readApproved:()=>this.readApproved,editor:svc.editor,skills:svc.skills,configured:enabledTools(this.session,svc.configured)}:undefined
     if(env){
-      env.acceptEdits=()=>this.session.mode==='edits'
+      env.acceptEdits=()=>this.session.mode==='edits'||this.session.mode==='bypass'
       env.transport=transport;env.modelKey=prompt.model;env.tasks=items=>{this.todos=items;this.notify()};env.currentTasks=()=>this.todos
       svc.enhance?.(this,env)
       if(this.session.blockCommands){env.blockCommands=true;env.hooks=[];env.agents=[];env.configured=[]}

@@ -31,6 +31,7 @@ import {
   FileSearch,
   ChevronRight,
   ShieldCheck,
+  ShieldOff,
   X,
   Bookmark,
   GitBranch,
@@ -110,6 +111,7 @@ const commands = [
   ['plan', '进入计划模式'],
   ['agent', '手动确认修改'],
   ['edits', '接受编辑'],
+  ['bypass', '跳过全部确认（危险）'],
   ['permissions', '工具与权限'],
   ['sandbox', '命令与外部工具限制'],
   ['output-style', '输出风格'],
@@ -156,13 +158,14 @@ const effortHints: Record<Effort, string> = {
   xhigh: '适合深度分析，可能消耗更多积分',
   max: '模型支持的最高强度，耗时可能更长',
 }
-const modeOrder: Mode[] = ['agent', 'edits', 'plan']
+const modeOrder: Mode[] = ['agent', 'edits', 'bypass', 'plan']
 const nextMode = (mode: Mode) => modeOrder[(modeOrder.indexOf(mode) + 1) % modeOrder.length]
 const descriptions = {
   ask: '当前工作区或模型无法使用工具',
   plan: '读取和分析代码，先审阅方案',
   agent: '逐项确认修改和命令',
   edits: '自动应用普通文件编辑，命令仍需确认',
+  bypass: '自动允许读取、编辑、命令与外部工具（仅可信工作区）',
 }
 function App() {
   const [side, showSide] = useState(false),
@@ -704,7 +707,7 @@ function App() {
       page('project')
       return
     }
-    if (['plan', 'agent', 'edits'].includes(name)) send('mode', { mode: name })
+    if (['plan', 'agent', 'edits', 'bypass'].includes(name)) send('mode', { mode: name })
     else if (
       [
         'history',
@@ -1210,7 +1213,7 @@ function App() {
         ) : screen === 'permissions' ? (
           <section class="settings">
             <p>{s.trusted ? '当前工作区已受信任。' : '请在编辑器中信任本机工作区，再使用工具。'}</p>
-            {(['agent', 'edits', 'plan'] as Mode[]).map((mode) => (
+            {(['agent', 'edits', 'bypass', 'plan'] as Mode[]).map((mode) => (
               <button
                 class="line"
                 onClick={() => {
@@ -1380,7 +1383,7 @@ function App() {
           {modeOrder.map((m) =>
             menuItem(
               modes[m],
-              m === 'plan' ? <Lightbulb /> : m === 'agent' ? <Hand /> : <ShieldCheck />,
+              m === 'plan' ? <Lightbulb /> : m === 'agent' ? <Hand /> : m === 'bypass' ? <ShieldOff /> : <ShieldCheck />,
               () => {
                 send('mode', { mode: m })
                 focus()
@@ -1762,6 +1765,8 @@ function App() {
                     <BookOpen />
                   ) : s.session.mode === 'edits' ? (
                     <ShieldCheck />
+                  ) : s.session.mode === 'bypass' ? (
+                    <ShieldOff />
                   ) : (
                     <Hand />
                   )}

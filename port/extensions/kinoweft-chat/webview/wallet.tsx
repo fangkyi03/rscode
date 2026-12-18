@@ -13,6 +13,8 @@ export function WalletBar({ s, send, page }: Props & { page: (name: string) => v
         <Coins />
         <span>{free}</span>
         <span class="unit">积分</span>
+        <span class="unit">·</span>
+        <span>¥{Number(paid).toFixed(2)}</span>
       </button>
       <button
         type="button"

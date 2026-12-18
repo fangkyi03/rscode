@@ -240,7 +240,7 @@ export function Turns({s,send,rewind,open,models}:{models:()=>void;s:PublicState
    {(s.focusMode?foldActivity:renderRows)(rows,r=>{
     const timed=s.showMessageTimestamps!==false&&!r.partial&&r.time>0&&r.time<=8.64e15&&(r.role==='user'||(r.role==='assistant'&&!!r.text))
     const date=timed?new Date(r.time):null
-    const day=date?.toDateString(),divider=date&&day!==lastDay
+    const day=date?.toDateString(),divider=date&&lastDay!==''&&day!==lastDay
     if(day)lastDay=day
     return [divider&&<div key={'day-'+r.id} data-date-divider="">{(date.getFullYear()===thisYear?dayLabel:datedLabel).format(date)}</div>,
       <Message key={r.id} models={models} timed={timed} r={r} s={s} send={send} open={r.id===open} rewind={()=>rewind(r)}/>]

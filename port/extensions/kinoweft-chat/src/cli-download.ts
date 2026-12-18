@@ -8,7 +8,7 @@ import { endpoint } from './auth.ts'
 import { check, isData } from './types.ts'
 
 type CliRelease = { platform: string; version: string; url: string; sha256: string; archive?: string }
-type PublicCatalog = { cli_downloads?: CliRelease[] }
+type PublicCatalog = { cli_downloads?: CliRelease[]; vscode_cli_downloads?: CliRelease[] }
 
 const executable = process.platform === 'win32' ? 'kw.exe' : 'kw'
 const platform = `${process.platform}-${process.arch}`
@@ -69,8 +69,8 @@ export async function ensureCli(origin: string, storage: string): Promise<string
   })
   check(response.ok, `无法获取 CLI 发布列表（HTTP ${response.status}）`)
   const catalog = await response.json() as PublicCatalog
-  const release = catalog.cli_downloads?.find(validRelease)
-  check(release, '后台尚未发布当前平台的 KinoWeft CLI')
+  const release = catalog.vscode_cli_downloads?.find(validRelease) ?? catalog.cli_downloads?.find(validRelease)
+  check(release, '后台尚未发布当前平台的 KinoWeft IDE CLI')
   if (await access(binary, constants.X_OK).then(() => true).catch(() => false)) {
     const current = await readFile(marker, 'utf8').then(text => JSON.parse(text) as { version?: string; sha256?: string }).catch(() => undefined)
     if (current?.version === release.version && current.sha256?.toLowerCase() === release.sha256.toLowerCase()) return binary

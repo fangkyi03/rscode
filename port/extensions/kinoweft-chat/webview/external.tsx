@@ -143,12 +143,25 @@ function Tools({ s, send, kind }: Props) {
       </form>
     )
   }
+  const hasBrowser = names.includes('mcp:browser')
   return (
     <div class="kw-tools">
       {manage && (
-        <button class="kw-add-service" ref={back} disabled={busy} onClick={() => open()}>
-          ＋ 添加 MCP 服务
-        </button>
+        <>
+          <button class="kw-add-service" ref={back} disabled={busy} onClick={() => open()}>
+            ＋ 添加 MCP 服务
+          </button>
+          {!hasBrowser && (
+            <button
+              class="kw-add-service"
+              disabled={busy}
+              onClick={() => send('setupObscura')}
+              title="自动下载纯 Rust 无头浏览器 Obscura（~30MB 内存，免装 Chrome/Node），并接入 MCP"
+            >
+              🌐 启用内置浏览器（Obscura · 纯 Rust 零依赖）
+            </button>
+          )}
+        </>
       )}
       {notice && <small role="status">{notice}</small>}
       {s.project?.configError ? (

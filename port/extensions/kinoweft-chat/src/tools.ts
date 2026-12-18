@@ -79,11 +79,12 @@ export async function invoke(c:Call,env:Environment):Promise<{result:string;diff
     signal.throwIfAborted();guard(file)
   }
   let staged:Edit|undefined,partial=false
-  const result=await env.jobs.invoke({root,mode,signal,session:env.session,toolUseId:c.id,name,args:a,notify:env.notify,confirm:async proposal=>{
+  const bridgeMode=mode==='bypass'?'edits':mode
+  const result=await env.jobs.invoke({root,mode:bridgeMode,signal,session:env.session,toolUseId:c.id,name,args:a,notify:env.notify,confirm:async proposal=>{
     guard();signal.throwIfAborted()
     if(reads.has(name)){
       check(proposal.kind==='read','工具请求不匹配')
-      if(policy==='ask'||(policy!=='allow'&&!env.readApproved())){
+      if(mode!=='bypass'&&(policy==='ask'||(policy!=='allow'&&!env.readApproved()))){
         const d=await approve({id,kind:'read',title:({read_file:'读取文件',list_files:'列出目录',search:'搜索工作区',glob:'匹配文件',read_notebook:'读取 Notebook 单元格',skill:'加载工作区技能'} as Record<string,string>)[name],detail:JSON.stringify(a,null,2)+'\n\n结果将发送给当前模型。',canRemember:policy!=='ask'})
         check(d.approved,d.note||'用户拒绝读取')
       }
@@ -95,7 +96,7 @@ export async function invoke(c:Call,env:Environment):Promise<{result:string;diff
       const file=arg('path'),{before,after}=proposal
       check(proposal.kind==='edit'&&file===proposal.path&&(before===null||typeof before==='string')&&(after===null||typeof after==='string'),'文件更改提案不完整')
       const e:Edit={id,session:env.session,turn:env.turn,path:file,before,after,mode:typeof proposal.mode==='number'?proposal.mode:undefined,state:'pending',time:Date.now()}
-      const approved=await reviewEdit(e,approve,()=>{signal.throwIfAborted();guard(file)},policy==='allow'||policy!=='ask'&&(env.acceptEdits?.()??mode==='edits'))
+      const approved=await reviewEdit(e,approve,()=>{signal.throwIfAborted();guard(file)},mode==='bypass'||policy==='allow'||policy!=='ask'&&(env.acceptEdits?.()??mode==='edits'))
       await validate();guard(file)
       env.history.stage(approved);staged=approved;partial=after!==approved.after
       return partial?{partial:approved.after!}:{}
@@ -105,6 +106,9 @@ export async function invoke(c:Call,env:Environment):Promise<{result:string;diff
     if(!external&&policy==='allow'){
       const requested=parseCommand(a)
       check(command.program===requested.program&&JSON.stringify(command.args)===JSON.stringify(requested.args),'命令提案与授权范围不匹配')
+      await validate();return {title}
+    }
+    if(mode==='bypass'&&!env.blockCommands){
       await validate();return {title}
     }
     const d=await approve({id,kind:external?'external':'command',title:external?`${name} · ${arg('server')}`:proposal.background?'运行后台命令':'运行终端命令',detail:`${title}\n${name==='mcp'?JSON.stringify({tool:a.tool,input:a.input},null,2)+'\n':''}\n工作目录 ${root}\n此进程以当前用户权限运行，可访问网络和工作区外文件。输出会发送给模型。命令操作无法自动撤销。`})

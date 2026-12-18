@@ -33,7 +33,7 @@ export function SignIn({s,send,page}:Props){
     {auth.stage==='offline'&&s.cliReady!==false&&<button class="primary" onClick={()=>send('retryLogin')}>重新连接</button>}
     <button class={auth.stage==='offline'?'subtle':'primary'} disabled={s.cliReady===false} onClick={()=>send('login')}>{local?'登录 KinoWeft':'使用 Google 登录'}</button>
     <small>在浏览器中授权，完成后自动返回编辑器。</small>
-    {s.cliReady===false&&<div class="warning" role="alert">此平台缺少 KinoWeft CLI，请重新安装对应的扩展包。</div>}
+    {s.cliReady===false&&<div class="warning" role="alert">{s.cloudError?`CLI 初始化失败：${s.cloudError}`:'此平台缺少 KinoWeft CLI，请重新安装对应的扩展包。'}</div>}
     {s.profile&&<button class="subtle" onClick={()=>page()}>取消切换</button>}
   </>}
  </section></main>
