@@ -296,9 +296,27 @@ impl Gateway {
                 Ok((mut stream, peer)) if peer.ip().is_loopback() => {
                     let result = callback(&mut stream, port, &state).ok().flatten();
                     let (status, kind, title, message, symbol) = match &result {
-                        Some(BrowserReply::Denied) => ("200 OK", "cancelled", "已取消登录", "如需继续，请在 KinoWeft 中重新登录。", "M135 22l9 9m0-9-9 9"),
-                        Some(BrowserReply::Code(_)) => ("200 OK", "success", "已收到授权", "请返回 KinoWeft 查看登录结果。", "M133 26l4 4 8-8"),
-                        None => ("400 Bad Request", "invalid", "授权链接无效", "请返回 KinoWeft，重新发起登录。", "M139 21v6m0 4v.2"),
+                        Some(BrowserReply::Denied) => (
+                            "200 OK",
+                            "cancelled",
+                            "已取消登录",
+                            "如需继续，请在 KinoWeft 中重新登录。",
+                            "M135 22l9 9m0-9-9 9",
+                        ),
+                        Some(BrowserReply::Code(_)) => (
+                            "200 OK",
+                            "success",
+                            "已收到授权",
+                            "请返回 KinoWeft 查看登录结果。",
+                            "M133 26l4 4 8-8",
+                        ),
+                        None => (
+                            "400 Bad Request",
+                            "invalid",
+                            "授权链接无效",
+                            "请返回 KinoWeft，重新发起登录。",
+                            "M139 21v6m0 4v.2",
+                        ),
                     };
                     let nonce = random()?;
                     let text = include_str!("callback.html")
@@ -550,9 +568,7 @@ pub fn credential_lock(path: &Path) -> Result<File> {
     Ok(lock)
 }
 pub fn read_credential(path: &Path) -> Result<Vec<u8>> {
-    let md = path
-        .symlink_metadata()
-        .context("请先运行 kw login")?;
+    let md = path.symlink_metadata().context("请先运行 kw login")?;
     ensure!(md.is_file() && md.len() < 32768, "设备文件无效");
     #[cfg(unix)]
     {

@@ -20,25 +20,35 @@ use std::{
     },
 };
 
-const HELP: &str = r#"KinoWeft CLI · 织序
-  kw login [--no-open] | logout                   浏览器设备授权或退出
-  kw models | account | checkin | usage           模型、账户与用量
-  kw history [搜索词]                              搜索当前工作区的会话
-  kw chat [选项] [问题]                            交互式会话或单次提问
-  kw serve --stdio --workspace PATH --mode MODE
+const HELP: &str = r#"Usage: kw [options] [command] [prompt]
 
-选项  --model ID  --effort LEVEL  --mode ask|edits|plan|agent  --workspace PATH
-      --resume ID  --continue  -p, --print  --output-format text|json|stream-json
-      --max-turns N   --max-points N   --help   --version
-      --input-format stream-json    --fork-session   --name 标题
-      --agent NAME   --project-rules   --append-system-prompt TEXT   --file PATH
-      --system-prompt TEXT   --no-session-persistence
-      --tools LIST   --fallback-model ID[,ID...]   --session-id UUID
-      --permission-mode manual|acceptEdits|auto|dontAsk|plan
-      --allowed-tools LIST   --disallowed-tools LIST   --allow-read   --accept-edits   --hooks
+KinoWeft Code · starts an interactive session by default
 
-命令  /model  /effort  /ask  /plan  /agent  /new  /history  /resume  /fork  /compact
-      /undo  /skill  /command  /rules  /file  /context  /usage  /checkin  /account  /help  /exit
+命令
+  kw login | kw auth login                     浏览器设备授权
+  kw logout | kw auth logout                   退出当前设备
+  kw models | kw account | kw usage            模型、账户与用量
+  kw checkin                                    领取每日积分
+  kw history [搜索词]                           搜索当前工作区会话
+  kw doctor                                     检查本地 CLI 与登录环境
+  kw mcp                                        查看工作区 MCP 配置
+  kw serve --stdio --workspace PATH --mode MODE IDE 本地工具桥接
+
+选项
+  --model ID  --effort LEVEL  --mode ask|edits|plan|agent  --workspace PATH
+  --resume [ID]  --continue  --fork-session  -p, --print
+  --output-format text|json|stream-json  --input-format text|stream-json
+  --session-id UUID  --name NAME  --agent NAME  --file PATH
+  --system-prompt TEXT  --append-system-prompt TEXT
+  --no-session-persistence  --tools LIST  --fallback-model ID[,ID...]
+  --permission-mode manual|acceptEdits|auto|dontAsk|plan
+  --allowedTools LIST  --disallowedTools LIST  --help  --version
+
+交互命令
+  /model  /effort  /permissions  /ask  /plan  /agent  /new  /history
+  /resume  /continue  /fork  /compact  /undo  /skill  /command  /rules  /file
+  /context  /status  /config  /usage  /checkin  /account  /clear  /help  /exit
+
 默认使用手动模式。可读取项目文件，修改和执行命令前需确认。"#;
 
 fn clean(s: &str) -> String {
@@ -122,6 +132,50 @@ fn show_history(history: &History, term: &str) -> Result<()> {
     }
     Ok(())
 }
+fn known_command(value: &str) -> bool {
+    matches!(
+        value,
+        "chat"
+            | "login"
+            | "logout"
+            | "auth"
+            | "models"
+            | "account"
+            | "checkin"
+            | "usage"
+            | "history"
+            | "doctor"
+            | "mcp"
+            | "status"
+            | "clear"
+            | "serve"
+            | "auth-bridge"
+            | "help"
+            | "--help"
+            | "-h"
+            | "--version"
+            | "-v"
+    )
+}
+fn render_shell_header(workspace: &Path, model: &str, effort: &str, mode: Mode) {
+    // Claude Code uses a persistent terminal workbench. Keep the same shape
+    // without taking a terminal UI dependency into the native bundle.
+    print!("\x1b[2J\x1b[H");
+    println!("\x1b[1;36m KinoWeft Code \x1b[0m  ·  {mode:?}");
+    println!(
+        "\x1b[90m {}  ·  {}  ·  {}  ·  Ctrl+C 停止  ·  /help 命令\x1b[0m",
+        workspace.display(),
+        model,
+        effort
+    );
+    println!("\x1b[2m────────────────────────────────────────────────────────────\x1b[0m");
+}
+fn render_shell_prompt(model: &str, effort: &str, mode: Mode) -> String {
+    format!(
+        "\n\x1b[1;36m›\x1b[0m \x1b[1m{model}\x1b[0m · {effort} · {:?}\n\x1b[36m❯\x1b[0m ",
+        mode
+    )
+}
 fn tool_token(value: &str) -> bool {
     matches!(
         value,
@@ -202,6 +256,46 @@ fn account(client: &Client, command: &str) -> Result<()> {
             }
         }
         _ => bail!("未知命令"),
+    }
+    Ok(())
+}
+fn doctor(workspace: &Path, credential: &Path) -> Result<()> {
+    println!("KinoWeft Code doctor");
+    println!("  CLI            kw");
+    println!("  workspace      {}", workspace.display());
+    ensure!(workspace.is_dir(), "工作区不是有效文件夹");
+    println!("  workspace      ok");
+    if credential.exists() {
+        println!("  device login   found");
+    } else {
+        println!("  device login   missing · run `kw auth login`");
+    }
+    println!("  local bridge   available");
+    Ok(())
+}
+fn mcp_list(workspace: &Path) -> Result<()> {
+    let config = workspace.join(".kinoweft/tools.json");
+    if !config.exists() {
+        println!("No MCP servers configured in .kinoweft/tools.json");
+        return Ok(());
+    }
+    let value: serde_json::Value = serde_json::from_str(&fs::read_to_string(config)?)?;
+    let servers = value
+        .get("mcp")
+        .or_else(|| value.get("mcpServers"))
+        .and_then(|v| v.as_object());
+    match servers {
+        Some(items) if !items.is_empty() => {
+            for (name, item) in items {
+                let program = item
+                    .get("program")
+                    .or_else(|| item.get("command"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("未配置");
+                println!("{name}\t{program}");
+            }
+        }
+        _ => println!("No MCP servers configured"),
     }
     Ok(())
 }
@@ -438,19 +532,41 @@ fn main() -> std::process::ExitCode {
 }
 fn run() -> Result<()> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
-    let command = args.first().map(String::as_str).unwrap_or("chat");
-    if matches!(command, "help" | "--help" | "-h")
-        || args.get(1).is_some_and(|x| x == "--help" || x == "-h")
-    {
+    let help_requested = args
+        .iter()
+        .any(|x| x == "--help" || x == "-h" || x == "help");
+    let version_requested = args.iter().any(|x| x == "--version" || x == "-v");
+    // Claude accepts a prompt directly after the executable. Preserve that
+    // entry point while retaining explicit KinoWeft account commands.
+    let auth_command = args.first().is_some_and(|v| v == "auth");
+    let option_entry = args.first().is_some_and(|v| v.starts_with('-'));
+    let command = if auth_command {
+        args.get(1).map(String::as_str).unwrap_or("auth")
+    } else {
+        args.first().map(String::as_str).unwrap_or("chat")
+    };
+    let direct_prompt = !args.is_empty() && !args[0].starts_with('-') && !known_command(command);
+    let command = if direct_prompt || option_entry {
+        "chat"
+    } else {
+        command
+    };
+    if help_requested {
         println!("{HELP}");
         return Ok(());
     }
-    if matches!(command, "--version" | "-v") {
+    if version_requested {
         let version = option_env!("KINOWEFT_RELEASE").unwrap_or(env!("CARGO_PKG_VERSION"));
         println!("kw {version} · KW1 · stdio/1");
         return Ok(());
     }
-    let tail = args.get(1..).unwrap_or_default();
+    let tail = if auth_command {
+        args.get(2..).unwrap_or_default()
+    } else if direct_prompt || option_entry {
+        &args[..]
+    } else {
+        args.get(1..).unwrap_or_default()
+    };
     if command == "auth-bridge" && tail == ["--stdio"] {
         return terminal_auth::run();
     }
@@ -492,6 +608,12 @@ fn run() -> Result<()> {
             let _ = client.cancel(&id);
         }
     })?;
+    if command == "doctor" {
+        return doctor(&std::env::current_dir()?, &slot);
+    }
+    if command == "mcp" {
+        return mcp_list(&std::env::current_dir()?);
+    }
     if command == "login" {
         ensure!(tail.is_empty() || tail == ["--no-open"], "登录参数无效");
         let expected = terminal_auth::identity(&gateway, &slot)?;
@@ -701,18 +823,24 @@ fn run() -> Result<()> {
     if o.text.is_empty() && !interactive && !o.stream_input {
         io::stdin().take(200001).read_to_string(&mut o.text)?;
     }
-    let single = o.one_shot || !interactive || !o.text.is_empty() || o.format != "text";
+    // A positional prompt starts the same persistent workbench as `claude
+    // "prompt"`. Only `-p/--print`, piped input, or a machine-readable
+    // format should terminate after the first response.
+    let single = o.one_shot || !interactive || o.format != "text";
     ensure!(
         o.stream_input || !single || !o.text.trim().is_empty(),
         "请输入问题"
     );
     if !single {
-        eprintln!(
-            "KinoWeft · {} · 输入 /help 查看命令",
-            agent.policy.root.display()
-        )
+        render_shell_header(
+            &agent.policy.root,
+            &t.model,
+            effort.as_deref().unwrap_or("自动"),
+            t.mode,
+        );
     }
     let mut input = io::BufReader::new(io::stdin());
+    let mut initial_prompt = (!o.text.is_empty()).then(|| std::mem::take(&mut o.text));
     let mut failures = false;
     loop {
         let mut text = if o.stream_input {
@@ -730,14 +858,15 @@ fn run() -> Result<()> {
                 effort = level(resolve(&models, &t.model)?, &e)?
             }
             msg.text
+        } else if let Some(first) = initial_prompt.take() {
+            first
         } else if single {
             std::mem::take(&mut o.text)
         } else {
-            let Some(s) = prompt(&format!(
-                "\n{} · {} · {} › ",
-                clean(&t.model),
+            let Some(s) = prompt(&render_shell_prompt(
+                &t.model,
                 effort.as_deref().unwrap_or("自动"),
-                t.mode.label()
+                t.mode,
             ))?
             else {
                 break;
@@ -770,6 +899,33 @@ fn run() -> Result<()> {
             match command {
                 "/exit" | "/quit" => break,
                 "/help" => println!("{HELP}"),
+                "/clear" => {
+                    t = Thread::new(&t.model, t.mode);
+                    effort = None;
+                    render_shell_header(&agent.policy.root, &t.model, "自动", t.mode);
+                }
+                "/permissions" => {
+                    println!(
+                        "权限模式：{}",
+                        o.permission_mode.as_deref().unwrap_or("manual")
+                    );
+                    println!(
+                        "允许工具：{}",
+                        if o.permissions.allow.is_empty() {
+                            "默认工具集".into()
+                        } else {
+                            o.permissions.allow.join(", ")
+                        }
+                    );
+                    println!(
+                        "拒绝工具：{}",
+                        if o.permissions.deny.is_empty() {
+                            "无".into()
+                        } else {
+                            o.permissions.deny.join(", ")
+                        }
+                    );
+                }
                 "/model" if arg.is_empty() => {
                     models = client.models()?;
                     list(&models)
@@ -790,6 +946,15 @@ fn run() -> Result<()> {
                     Err(e) => eprintln!("{e}"),
                 },
                 "/new" => t = Thread::new(&t.model, t.mode),
+                "/continue" => {
+                    t = history
+                        .search("", false, 0)?
+                        .first()
+                        .context("没有历史会话")
+                        .and_then(|summary| history.load(&summary.id))?;
+                    effort = None;
+                    println!("已继续会话 {}", t.id);
+                }
                 "/ask" | "/agent" | "/plan" => t.mode = parse_mode(&command[1..])?,
                 "/fork" => {
                     t = t.branch(t.entries.len());
@@ -804,6 +969,29 @@ fn run() -> Result<()> {
                     t.entries.len(),
                     o.permissions.guidance.len(),
                     o.files.len()
+                ),
+                "/status" => println!(
+                    "会话 {}\n工作区 {}\n模型 {}\n思考强度 {}\n模式 {}\n消息 {}",
+                    t.id,
+                    agent.policy.root.display(),
+                    t.model,
+                    effort.as_deref().unwrap_or("自动"),
+                    t.mode.label(),
+                    t.entries.len()
+                ),
+                "/config" => println!(
+                    "权限模式 {}\n工具 {}\n会话持久化 {}\n最大工具轮数 {}\n积分上限 {}",
+                    o.permission_mode.as_deref().unwrap_or("manual"),
+                    o.tools.as_deref().unwrap_or("default"),
+                    if o.no_session_persistence {
+                        "关闭"
+                    } else {
+                        "开启"
+                    },
+                    o.turns,
+                    o.points
+                        .map(|n| format!("{n:.6}"))
+                        .unwrap_or_else(|| "未设置".into())
                 ),
                 "/rules" => {
                     let mut next = o.permissions.clone();
@@ -827,7 +1015,17 @@ fn run() -> Result<()> {
                 }
                 "/history" => show_history(&history, arg)?,
                 "/resume" => {
-                    t = history.load(arg)?;
+                    let id = if arg.is_empty() {
+                        history
+                            .search("", false, 0)?
+                            .first()
+                            .context("没有历史会话")?
+                            .id
+                            .clone()
+                    } else {
+                        arg.to_owned()
+                    };
+                    t = history.load(&id)?;
                     effort = None
                 }
                 "/usage" | "/checkin" | "/account" => account(&client, &command[1..])?,
