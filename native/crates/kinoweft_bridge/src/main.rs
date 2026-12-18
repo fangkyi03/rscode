@@ -4,20 +4,21 @@
 //! process owns the KinoWeft gateway session so the terminal never needs an
 //! Anthropic credential or an installed `claude` command.
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{bail, ensure, Context, Result};
 use claude_code_rust::agent::{
     model::{AvailableModel, CurrentModel, EffortLevel, FastModeState},
     types::{
-        ContentBlock, ModeInfo, ModeState, SessionUpdate, TerminalReason, ToolCall,
-        ToolCallContent, ToolCallUpdate, ToolCallUpdateFields, UserMessageStartSource,
+        AgentCapabilities, AuthMethod, ContentBlock, InitializeResult, ModeInfo, ModeState,
+        SessionUpdate, TerminalReason, ToolCall, ToolCallContent, ToolCallUpdate,
+        ToolCallUpdateFields, UserMessageStartSource,
     },
     wire::{BridgeCommand, BridgeEvent, CommandEnvelope, EventEnvelope},
 };
 use kinoweft_ai::{
     agent::{Agent, WorkspacePolicy},
     api::{
-        Client, Event as GatewayEvent, Gateway, Message, ORIGIN, Request, SaveCredential, hash,
-        read_credential,
+        hash, read_credential, Client, Event as GatewayEvent, Gateway, Message, Request,
+        SaveCredential, ORIGIN,
     },
 };
 use serde_json::Value;
@@ -289,7 +290,30 @@ fn handle_lifecycle(
     client: &Option<Client>,
 ) -> Result<bool> {
     match command {
-        BridgeCommand::Initialize { .. } => Ok(true),
+        BridgeCommand::Initialize { .. } => {
+            // The TUI waits for this event before it sends the first session
+            // command. Keep the handshake local and fast. Model discovery is
+            // intentionally deferred to create_session so a slow or
+            // unavailable gateway cannot make the bridge look dead.
+            emit(BridgeEvent::Initialized {
+                result: InitializeResult {
+                    agent_name: "KinoWeft Code".into(),
+                    agent_version: env!("CARGO_PKG_VERSION").into(),
+                    auth_methods: vec![AuthMethod {
+                        id: "device".into(),
+                        name: "KinoWeft device authorization".into(),
+                        description: "Use the local KinoWeft device session.".into(),
+                    }],
+                    capabilities: AgentCapabilities {
+                        prompt_image: false,
+                        prompt_embedded_context: false,
+                        supports_session_listing: false,
+                        supports_resume_session: true,
+                    },
+                },
+            })?;
+            Ok(true)
+        }
         BridgeCommand::CreateSession {
             cwd,
             launch_settings,
@@ -297,7 +321,16 @@ fn handle_lifecycle(
         } => {
             let session_id = uuid::Uuid::new_v4().to_string();
             let models = match client {
-                Some(client) => client.models()?,
+                Some(client) => match client.models() {
+                    Ok(models) => models,
+                    Err(error) => {
+                        emit(BridgeEvent::ConnectionFailed {
+                            message: format!("KinoWeft 后台暂时不可用：{error:#}"),
+                            startup_failure: None,
+                        })?;
+                        return Ok(true);
+                    }
+                },
                 None => {
                     emit(BridgeEvent::AuthRequired {
                         method_name: "kw auth login".into(),
@@ -332,7 +365,16 @@ fn handle_lifecycle(
             ..
         } => {
             let models = match client {
-                Some(client) => client.models()?,
+                Some(client) => match client.models() {
+                    Ok(models) => models,
+                    Err(error) => {
+                        emit(BridgeEvent::ConnectionFailed {
+                            message: format!("KinoWeft 后台暂时不可用：{error:#}"),
+                            startup_failure: None,
+                        })?;
+                        return Ok(true);
+                    }
+                },
                 None => {
                     emit(BridgeEvent::AuthRequired {
                         method_name: "kw auth login".into(),
