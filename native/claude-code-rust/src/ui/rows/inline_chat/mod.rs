@@ -814,11 +814,35 @@ fn serialize_compact_welcome_entry(
     width: u16,
     now: Instant,
 ) -> Vec<Line<'static>> {
-    let heading = Line::from(Span::styled(
-        "Overview",
-        Style::default().fg(theme::RUST_ORANGE).add_modifier(Modifier::BOLD),
-    ));
-    let mut lines = wrap_lines_to_physical_rows(&[heading], width);
+    let dim = Style::default().fg(theme::DIM);
+    let brand = Style::default().fg(theme::RUST_ORANGE).add_modifier(Modifier::BOLD);
+    let model_name = app
+        .session_runtime
+        .current_model
+        .as_ref()
+        .map(|model| model.display_name_short.clone())
+        .unwrap_or_else(|| "KinoWeft".to_owned());
+    let mut lines = vec![
+        Line::from(vec![
+            Span::styled("  KinoWeft", brand),
+            Span::styled(" Code", Style::default().fg(Color::White).add_modifier(Modifier::BOLD)),
+            Span::styled(format!("  v{}", entry.version), dim),
+        ]),
+        Line::from(vec![
+            Span::styled("  ", dim),
+            Span::styled(model_name, Style::default().fg(Color::White)),
+            Span::styled(" · ", dim),
+            Span::styled("API Usage", dim),
+            Span::styled(" · ", dim),
+            Span::styled("Billing", dim),
+        ]),
+        Line::from(vec![
+            Span::styled("  ", dim),
+            Span::styled(format!("Loc: {}", entry.cwd), dim),
+        ]),
+        Line::default(),
+    ];
+    lines = wrap_lines_to_physical_rows(&lines, width);
     let ferris = welcome::ferris_frame(welcome::ferris_phase(app, entry, width, now));
     lines.extend(welcome::overview_lines(entry, Some(status_label(app)), ferris, width));
     lines

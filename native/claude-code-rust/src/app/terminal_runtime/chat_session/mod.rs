@@ -1018,6 +1018,14 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
         if app.chat_render.viewport.is_reading() {
             hint_lines.push(crate::ui::rows::input::reading_hint_line(app));
         }
+        // Claude Code keeps the composer visually separated from the transcript
+        // with full-width rules. Preserve that interaction pattern while using
+        // KinoWeft's own accent and copy.
+        let separator = Line::styled(
+            crate::ui::theme::SEPARATOR_CHAR.repeat(usize::from(width)),
+            Style::default().fg(crate::ui::theme::DIM),
+        );
+        hint_lines.push(separator);
         let mut hint_rows = cache.hints.wrap(hint_lines, width);
         // Only questions and native dialogs have a separate composer summary.
         let mut decision = crate::app::inline_interactions::focused_decision(app);
@@ -1046,7 +1054,11 @@ impl<I: TerminalIo> ChatTerminalSession<I> {
         }
         let btw_rows = build_btw_status_rows(app, width);
         let footer = serialize_footer_rows(app, width);
-        let footer_rows = Vec::from(footer.rows);
+        let mut footer_rows = vec![Line::styled(
+            crate::ui::theme::SEPARATOR_CHAR.repeat(usize::from(width)),
+            Style::default().fg(crate::ui::theme::DIM),
+        )];
+        footer_rows.extend(footer.rows);
 
         let status_rows = app
             .composer_access()

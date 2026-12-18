@@ -68,7 +68,7 @@ pub(crate) fn build_composer_hint_rows(app: &App, width: u16) -> Vec<Line<'stati
             Style::default().fg(ratatui::style::Color::Yellow),
         )));
         rows.push(Line::from(Span::styled(
-            "Type /login to authenticate, or run `claude auth login` in another terminal",
+            "Type /login to connect your KinoWeft account",
             Style::default().fg(theme::DIM),
         )));
     }

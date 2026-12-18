@@ -39,6 +39,22 @@ pub fn composer_hint_rows(app: &App, width: u16) -> Vec<Line<'static>> {
         }
     }
     rows
+        .into_iter()
+        .map(|row| clip_dropdown_line(row, usize::from(width)))
+        .collect()
+}
+
+/// Dropdown rows are rendered inside the composer and must never widen the
+/// terminal. Model names supplied by a gateway can be much longer than the
+/// reference CLI's aliases, so clip the complete row after adding its detail.
+fn clip_dropdown_line(line: Line<'static>, width: usize) -> Line<'static> {
+    if line.width() <= width {
+        return line;
+    }
+    let text = line.spans.iter().map(|span| span.content.as_ref()).collect::<String>();
+    let clipped = crate::ui::wrap::fit_with_ellipsis(&text, width);
+    let style = line.spans.first().map_or_else(Style::default, |span| span.style);
+    Line::from(Span::styled(clipped, style))
 }
 
 fn append_slash_detail(row: &mut Line<'static>, detail: &str, width: usize) {

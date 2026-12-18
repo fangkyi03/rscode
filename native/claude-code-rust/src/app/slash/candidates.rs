@@ -363,21 +363,54 @@ pub(super) fn argument_candidates(
                     .collect()
             })
             .unwrap_or_default(),
-        "/model" => app
-            .sdk_inventory
-            .available_models
-            .iter()
-            .map(|model| SlashCandidate {
-                insert_value: model.id.clone(),
-                primary: model.display_name.clone(),
-                secondary: model
-                    .description
-                    .clone()
-                    .or_else(|| (model.display_name != model.id).then(|| model.id.clone())),
-            })
-            .collect(),
+        "/model" => {
+            // Keep the provider order used by the KinoWeft model picker. The
+            // gateway may return models in arbitrary or alphabetical order.
+            // Stable sorting preserves the backend order within each provider.
+            ordered_available_models(app)
+                .into_iter()
+                .map(|model| SlashCandidate {
+                    insert_value: model.id.clone(),
+                    primary: model.display_name.clone(),
+                    secondary: model
+                        .description
+                        .clone()
+                        .or_else(|| (model.display_name != model.id).then(|| model.id.clone())),
+                })
+                .collect()
+        }
         _ => Vec::new(),
     }
+}
+
+fn model_provider_rank(model_id: &str) -> u8 {
+    let normalized = model_id.to_ascii_lowercase();
+    if normalized.starts_with("gpt")
+        || normalized.contains("openai")
+        || normalized.contains("o1")
+        || normalized.contains("o3")
+    {
+        0
+    } else if normalized.starts_with("claude") || normalized.contains("anthropic") {
+        1
+    } else if normalized.starts_with("gemini") || normalized.contains("google") {
+        2
+    } else {
+        3
+    }
+}
+
+pub(super) fn ordered_available_models(
+    app: &App,
+) -> Vec<&crate::agent::model::AvailableModel> {
+    let mut models = app
+        .sdk_inventory
+        .available_models
+        .iter()
+        .enumerate()
+        .collect::<Vec<_>>();
+    models.sort_by_key(|(index, model)| (model_provider_rank(&model.id), *index));
+    models.into_iter().map(|(_, model)| model).collect()
 }
 
 fn rewind_restore_mode_candidates() -> Vec<SlashCandidate> {

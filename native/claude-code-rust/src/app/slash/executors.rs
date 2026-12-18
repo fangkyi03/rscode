@@ -879,9 +879,8 @@ fn build_docs_models_markdown(app: &App) -> String {
     let rows = if app.sdk_inventory.available_models.is_empty() {
         vec![("Unavailable".to_owned(), "Connect to load advertised models.".to_owned())]
     } else {
-        app.sdk_inventory
-            .available_models
-            .iter()
+        super::candidates::ordered_available_models(app)
+            .into_iter()
             .map(|model| {
                 let name = if model.display_name.trim().is_empty() {
                     model.id.clone()

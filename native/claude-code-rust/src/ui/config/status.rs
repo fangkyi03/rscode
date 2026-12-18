@@ -117,7 +117,7 @@ pub(crate) fn login_method_label(account: &crate::agent::model::AccountInfo) -> 
 
 fn resolve_memory_path(app: &App) -> String {
     let Some(memory_md) = app.config.memory_file.as_ref() else {
-        return "(unable to resolve Claude configuration directory)".to_owned();
+        return "(unable to resolve KinoWeft configuration directory)".to_owned();
     };
 
     if memory_md.exists() {

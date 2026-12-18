@@ -115,7 +115,7 @@ fn activity_labels_and_recommendations_have_visible_hierarchy() {
         assert_eq!(buffer[(continuation_x, continuation_y)].fg, theme::DIM);
         assert_eq!(rows.iter().filter(|row| row.contains("Recommendation percentages")).count(), 1);
         assert!(
-            rows.iter().any(|row| row.contains("claude.ai.")),
+            rows.iter().any(|row| row.contains("other devices.")),
             "wrapped footer remains visible"
         );
     }

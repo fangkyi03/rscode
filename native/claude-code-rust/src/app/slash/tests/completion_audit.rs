@@ -313,6 +313,34 @@ fn model_choices_preserve_complete_sdk_metadata_by_inserted_identity() {
 }
 
 #[test]
+fn model_choices_follow_provider_order_and_preserve_backend_order_within_provider() {
+    let mut app = App::test_default();
+    app.sdk_inventory.available_models = vec![
+        model::AvailableModel::new("gemini-2.5-pro", "Gemini"),
+        model::AvailableModel::new("legacy", "Legacy"),
+        model::AvailableModel::new("claude-sonnet", "Claude"),
+        model::AvailableModel::new("gpt-5", "GPT"),
+        model::AvailableModel::new("gpt-5-mini", "GPT mini"),
+        model::AvailableModel::new("claude-haiku", "Claude mini"),
+    ];
+    let ids = argument_candidates(&app, "/model", 0)
+        .into_iter()
+        .map(|candidate| candidate.insert_value)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        ids,
+        vec![
+            "gpt-5",
+            "gpt-5-mini",
+            "claude-sonnet",
+            "claude-haiku",
+            "gemini-2.5-pro",
+            "legacy",
+        ]
+    );
+}
+
+#[test]
 fn agent_choices_keep_reset_and_associate_description_and_model_with_the_right_agent() {
     let mut app = App::test_default();
     app.sdk_inventory.available_agents = vec![

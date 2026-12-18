@@ -628,7 +628,7 @@ fn auth_redirect_body_lines(
     let mut lines = vec![
         section_heading("Request"),
         detail_value(
-            "Claude Code returned a browser auth redirect for this MCP server.",
+            "KinoWeft returned a browser auth redirect for this MCP server.",
             Color::White,
         ),
         Line::default(),

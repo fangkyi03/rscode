@@ -17,25 +17,28 @@ use std::time::{Duration, Instant};
 /// so the overview text beside it never shifts.
 pub(crate) type FerrisFrame = [&'static str; 4];
 
-const SHELL: &str = r"    _~^~^~_     ";
-const EYES: &str = r"\) /  o o  \ (/ ";
-const EYES_LEFT: &str = r"\) / o o   \ (/ ";
-const EYES_RIGHT: &str = r"\) /   o o \ (/ ";
-const EYES_BLINK: &str = r"\) /  - -  \ (/ ";
-const MOUTH: &str = r"  '_   -   _'   ";
-const SMILE: &str = r"  '_   u   _'   ";
-const LEGS_A: &str = r"  / '-----' \   ";
-const LEGS_B: &str = r"  \ '-----' /   ";
-const WAVE_SHELL: &str = r"\)  _~^~^~_  (/ ";
-const WAVE_EYES: &str = r" \ /  o o  \ /  ";
-const WAVE_BLINK: &str = r" \ /  - -  \ /  ";
+// A small text mark keeps the terminal startup recognizable at narrow widths.
+// It is intentionally KinoWeft-owned rather than reusing the reference CLI's
+// mascot or wordmark.
+const SHELL: &str = r"  [K] [W]       ";
+const EYES: &str = r"  |K| |W|       ";
+const EYES_LEFT: &str = r"  |K| |-|       ";
+const EYES_RIGHT: &str = r"  |-| |W|       ";
+const EYES_BLINK: &str = r"  |-| |-|       ";
+const MOUTH: &str = r"  `--- ---`     ";
+const SMILE: &str = r"  `< > < >`     ";
+const LEGS_A: &str = r"    /-----\\     ";
+const LEGS_B: &str = r"    \\-----/     ";
+const WAVE_SHELL: &str = r" [K] [W]  >     ";
+const WAVE_EYES: &str = r" |K| |W|  >     ";
+const WAVE_BLINK: &str = r" |-| |-|  >     ";
 
 pub(crate) const FERRIS_REST: FerrisFrame = [SHELL, EYES, MOUTH, LEGS_A];
 const FERRIS_REST_BLINK: FerrisFrame = [SHELL, EYES_BLINK, MOUTH, LEGS_A];
 const FERRIS_WAVE: FerrisFrame = [WAVE_SHELL, WAVE_EYES, SMILE, LEGS_A];
 const FERRIS_WAVE_BLINK: FerrisFrame = [WAVE_SHELL, WAVE_BLINK, SMILE, LEGS_A];
 
-/// Scuttles in place and looks around while the session connects.
+/// Animates the KinoWeft mark while the session connects.
 const CONNECTING_FRAMES: [FerrisFrame; 4] = [
     [SHELL, EYES_LEFT, MOUTH, LEGS_A],
     [SHELL, EYES, MOUTH, LEGS_B],

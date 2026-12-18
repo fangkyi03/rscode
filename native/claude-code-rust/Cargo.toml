@@ -4,11 +4,11 @@ version = "0.17.0"
 edition = "2024"
 rust-version = "1.88.0"
 license = "Apache-2.0"
-description = "A native Rust terminal interface for Claude Code"
+description = "A native Rust terminal interface for KinoWeft Code"
 repository = "https://github.com/srothgan/claude-code-rust"
-keywords = ["cli", "tui", "claude", "ai", "terminal"]
+keywords = ["cli", "tui", "ai", "terminal", "coding-agent"]
 categories = ["command-line-interface"]
-default-run = "claude-rs"
+default-run = "kw"
 
 [lib]
 name = "claude_code_rust"

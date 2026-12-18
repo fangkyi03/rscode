@@ -141,7 +141,7 @@ fn empty_message(app: &App) -> (&str, &str) {
             "The current account returned no usage metrics. Press r to refresh.",
         )
     } else {
-        ("No usage snapshot yet", "Press r to fetch Claude usage for the current account.")
+        ("No usage snapshot yet", "Press r to fetch KinoWeft usage for the current account.")
     }
 }
 
@@ -326,7 +326,7 @@ fn format_activity(activity: &UsageActivitySummary) -> Text<'static> {
         Style::default().fg(theme::DIM),
     ));
     rows.push(Line::styled(
-        "Local transcript scan; approximate, behavior categories overlap, and data excludes other devices and claude.ai."
+        "Local transcript scan. It is approximate and excludes activity from other devices."
             .to_owned(),
         Style::default().fg(theme::DIM),
     ));

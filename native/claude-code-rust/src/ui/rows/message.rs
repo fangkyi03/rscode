@@ -209,7 +209,7 @@ pub(in crate::ui) fn render_btw_exchange_with_control(
     ));
     content.extend(render_btw_markdown(&block.answer, inner_width, control));
 
-    let title = " Claude · BTW ";
+    let title = " KinoWeft · BTW ";
     let top_inner_width = usize::from(card_width.saturating_sub(2));
     let available_title = top_inner_width.saturating_sub(1);
     let shown_title = if UnicodeWidthStr::width(title) <= available_title {

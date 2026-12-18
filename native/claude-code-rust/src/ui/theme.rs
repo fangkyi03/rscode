@@ -2,8 +2,9 @@
 
 use ratatui::style::Color;
 
-// Accent
-pub const RUST_ORANGE: Color = Color::Rgb(244, 118, 0);
+// KinoWeft accent. The symbol name is kept for the existing renderer modules,
+// while the value is owned by KinoWeft rather than the reference product.
+pub const RUST_ORANGE: Color = Color::Rgb(91, 92, 226);
 pub const BTW_ACCENT: Color = Color::LightCyan;
 pub const ULTRACODE_ACCENT: Color = Color::Rgb(180, 140, 255);
 
@@ -17,7 +18,7 @@ pub const SEPARATOR_CHAR: &str = "\u{2500}";
 pub const ROLE_ASSISTANT: Color = RUST_ORANGE;
 
 // User message background
-pub const USER_MSG_BG: Color = Color::Rgb(40, 44, 52);
+pub const USER_MSG_BG: Color = Color::Rgb(34, 37, 61);
 
 // Tool status icons
 pub const ICON_COMPLETED: &str = "\u{2713}";
