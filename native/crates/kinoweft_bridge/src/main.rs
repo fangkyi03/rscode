@@ -603,7 +603,10 @@ fn prompt(
 }
 
 fn run() -> Result<()> {
-    let client = restore_client().ok();
+    // The TUI starts this process before the workspace trust prompt. The
+    // account can be authorized later from `/login`, so refresh the local
+    // credential before every command instead of freezing the initial state.
+    let mut client = restore_client().ok();
     let mut sessions = HashMap::<String, Session>::new();
     let stdin = io::stdin();
     for line in stdin.lock().lines() {
@@ -611,6 +614,7 @@ fn run() -> Result<()> {
         if line.trim().is_empty() {
             continue;
         }
+        client = restore_client().ok();
         let envelope: CommandEnvelope = serde_json::from_str(&line)?;
         let keep_running = match &envelope.command {
             BridgeCommand::Prompt {

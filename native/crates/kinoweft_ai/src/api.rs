@@ -42,6 +42,28 @@ pub fn hash(data: impl AsRef<[u8]>) -> String {
     B64.encode(digest::digest(&digest::SHA256, data.as_ref()))
 }
 
+/// The per-origin credential slot used by the standalone CLI and the TUI bridge.
+///
+/// Keeping this path in the shared client library lets the presentation layer
+/// check login state without depending on the legacy Claude credential store.
+pub fn credential_path_for_origin(origin: &str) -> Result<PathBuf> {
+    let gateway = Gateway::new(origin)?;
+    let home = std::env::home_dir().context("无法找到用户目录")?;
+    let dir = home.join(".kinoweft-cli");
+    Ok(dir.join(format!("device-{}.json", hash(gateway.vault_key("terminal")))))
+}
+
+pub fn default_credential_path() -> Result<PathBuf> {
+    credential_path_for_origin(ORIGIN)
+}
+
+pub fn has_default_credential() -> bool {
+    default_credential_path()
+        .ok()
+        .and_then(|path| fs::metadata(path).ok())
+        .is_some_and(|metadata| metadata.is_file() && metadata.len() > 0)
+}
+
 fn random() -> Result<String> {
     let mut bytes = [0; 32];
     SystemRandom::new()
