@@ -249,8 +249,8 @@ mod tests {
                 write_resume_hint_for_app(&mut bytes, &app).unwrap();
                 let text = String::from_utf8(bytes).unwrap();
                 assert!(text.starts_with("\r\n") && text.ends_with('\n'));
-                let line = text.lines().find(|line| line.contains("claude-rs resume ")).unwrap();
-                assert_eq!(line.split_once("claude-rs resume ").unwrap().1, id);
+                let line = text.lines().find(|line| line.contains("kw resume ")).unwrap();
+                assert_eq!(line.split_once("kw resume ").unwrap().1, id);
                 if replacement {
                     assert!(!text.contains("first-session"));
                 }
