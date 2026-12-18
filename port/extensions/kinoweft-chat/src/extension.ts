@@ -1,5 +1,5 @@
 import {changeMcp,toolsPath} from './mcp-config.ts'
-import {ensureObscura} from './obscura.ts'
+import {ensureObscura,ObscuraClient} from './obscura.ts'
 import {spinnerVerbs,transcriptPixels} from './preferences.ts'
 import {enabledTools,setToolEnabled} from './external.ts'
 import {adjacentSession,sessionIndex,type SessionOperation} from './sessions.ts'
@@ -45,12 +45,12 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
   models:Model[]=[];skills:string[]=[];configured:string[]=[];profile?:Profile;cloudError='';loading=true;login?:AbortController
   private claiming=false;private walletRevision=0
   private auth:AuthState={stage:'restoring'};private handleLogin?:LoginHandle;private watching?:vscode.Disposable;private checking=false
-  private cliReady=false;private disposed=false;private sidebar?:Frame;private frames=new Set<Frame>();private active=new Map<string,Conversation>();private waiting:((f:Frame)=>void)[]=[]
+  private cliReady=false;private disposed=false;private obscura:ObscuraClient;private sidebar?:Frame;private frames=new Set<Frame>();private active=new Map<string,Conversation>();private waiting:((f:Frame)=>void)[]=[]
   private catalogVersion=0
   private tree?:SessionTree;private currentId=''
   private remembered='';private recentClose?:{kind:'chat'|'file';id?:string};private refreshId=0;private generation=0;private init:Promise<void>;private lifetime=new AbortController();private status:vscode.StatusBarItem
   constructor(ctx:vscode.ExtensionContext){
-    this.ctx=ctx;this.jobs=new Jobs(bundledCli(ctx.extensionPath));this.cliReady=this.jobs.available();this.transport=this.network();this.history=this.store()
+    this.ctx=ctx;this.obscura=new ObscuraClient(ctx.globalStorageUri.fsPath,ctx.extensionPath);this.jobs=new Jobs(bundledCli(ctx.extensionPath));this.cliReady=this.jobs.available();this.transport=this.network();this.history=this.store()
     this.status=vscode.window.createStatusBarItem('kinoweft',vscode.StatusBarAlignment.Right,9);this.status.name='KinoWeft Chat';this.status.command='kinoweft.toggleChat';this.status.text='$(comment-discussion) KinoWeft';this.status.tooltip='打开 AI 聊天';this.status.show()
     this.tree=new SessionTree({
       scope:()=>this.profile&&this.auth.stage==='signedIn'?this.history.scope:'',current:()=>this.currentId||this.remembered,
@@ -284,6 +284,7 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
   }
   enhance(r:Conversation,env:Environment){
     const book=this.rulebook()
+    env.obscura=(action,input,signal)=>this.obscura.call(action,input,signal)
     env.permission=async(name,args)=>decision((await book.read()).rules,name,args)
     env.hooks=r.hookEnabled?this.project.hooks:[]
     env.children=()=>this.delegation.list(r.session.id)
@@ -460,7 +461,7 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
       if(action!=='add')this.post(f,{type:'snippet',session:r.session.id,text:action==='explain'?'请解释这段代码。':'请审查这段代码，按严重程度列出问题及修复建议。'})
     }else this.post(f,{type:'focus'})
   }
-  dispose(){this.disposed=true;this.tree?.dispose();this.watching?.dispose();this.delegation.clear();this.currentId='';this.generation++;this.refreshId++;this.lifetime.abort();this.login?.abort();this.status.dispose();this.bridge.dispose();for(const r of this.active.values())r.dispose();this.history.close();this.frames.clear()}
+  dispose(){this.disposed=true;this.obscura.dispose();this.tree?.dispose();this.watching?.dispose();this.delegation.clear();this.currentId='';this.generation++;this.refreshId++;this.lifetime.abort();this.login?.abort();this.status.dispose();this.bridge.dispose();for(const r of this.active.values())r.dispose();this.history.close();this.frames.clear()}
   private canSwitch(){
     check(!this.login&&!['restoring','signingOut'].includes(this.auth.stage),'请等待当前登录操作完成')
     check(![...this.active.values()].some(r=>r.running||r.asking||r.queue.length||this.delegation.hasRunning(r.session.id)||this.jobs.list(r.session.id).some(j=>j.state==='running')),'请先停止运行中的任务并清空队列')
@@ -913,7 +914,7 @@ class Host implements vscode.Disposable, vscode.WebviewViewProvider,vscode.Webvi
         }
         guard()
         this.tip(f,'正在检查/下载 Obscura（纯 Rust 无头浏览器）…')
-        const bin=await ensureObscura(this.ctx.globalStorageUri.fsPath)
+        const bin=await ensureObscura(this.ctx.globalStorageUri.fsPath,this.ctx.extensionPath)
         const result=await changeMcp(this.root,{name:'browser',remove:false,version:this.project.info.configVersion??'missing',program:bin,args:['mcp']},guard,async detail=>
           await vscode.window.showWarningMessage('启用内置浏览器（Obscura MCP）？',{modal:true,detail},'确认')==='确认')
         if(this.disposed||gen!==this.generation)return

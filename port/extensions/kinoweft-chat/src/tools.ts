@@ -4,7 +4,7 @@ import {check,required,type Data,type Call,type Mode,type Edit,type Tool,type Jo
 import {reviewEdit, diffText,type Approve} from './files.ts'
 import {Jobs,parseCommand,showCommand} from './processes.ts'
 import type {History} from './history.ts'
-export type Environment={permission?:(name:string,args:Data)=>Promise<'allow'|'ask'|'deny'|undefined>;saveTarget?:(file:string,signal:AbortSignal)=>Promise<void>;blockCommands?:boolean;acceptEdits?:()=>boolean;transport?:import('./protocol.ts').Transport;modelKey?:string;hooks?:Hook[];agents?:string[];delegate?:(a:Data,toolUseId:string)=>Promise<string>;children?:()=>Job[];stopTask?:(id:string)=>boolean;tasks?:(items:Todo[])=>void;currentTasks?:()=>Todo[];root:string;history:History;jobs:Jobs;session:string;turn:string;mode:Mode;signal:AbortSignal;approve:Approve;guard:(file?:string)=>void;notify:()=>void;readApproved:()=>boolean;editor:(kind:string,path?:string)=>string;skills:string[];configured:string[]}
+export type Environment={obscura?:(action:string,input:Data,signal:AbortSignal)=>Promise<string>;permission?:(name:string,args:Data)=>Promise<'allow'|'ask'|'deny'|undefined>;saveTarget?:(file:string,signal:AbortSignal)=>Promise<void>;blockCommands?:boolean;acceptEdits?:()=>boolean;transport?:import('./protocol.ts').Transport;modelKey?:string;hooks?:Hook[];agents?:string[];delegate?:(a:Data,toolUseId:string)=>Promise<string>;children?:()=>Job[];stopTask?:(id:string)=>boolean;tasks?:(items:Todo[])=>void;currentTasks?:()=>Todo[];root:string;history:History;jobs:Jobs;session:string;turn:string;mode:Mode;signal:AbortSignal;approve:Approve;guard:(file?:string)=>void;notify:()=>void;readApproved:()=>boolean;editor:(kind:string,path?:string)=>string;skills:string[];configured:string[]}
 const schemas:Record<string,[string,string[]]>={
   read_file:['Read text from a workspace file. Optional 1-based start and end lines.',['path','start?','end?']],
   list_files:['List workspace files and folders. Use . for the workspace root.',['path']],
@@ -25,13 +25,14 @@ const schemas:Record<string,[string,string[]]>={
   delete_file:['Delete a file with explicit approval.',['path']],
   run_command:['Run one executable with an argv array at the workspace root. No shell expansion. Use background for a long-running process.',['program','args','background?']],
   task_output:['Inspect an existing background task in this session.',['id']],
+  browser:['Built-in headless browser (Obscura) to fetch live web pages, news, docs, or inspect UI. action is a tool name such as browser_navigate, browser_markdown, browser_snapshot, browser_links, browser_search, browser_click, browser_fill, browser_type, browser_press_key, browser_evaluate, browser_screenshot, or tools/list. Pass arguments in input.',['action','input']],
   mcp:['Call a configured stdio MCP tool. Set tool to tools/list and input to {} to discover tools.',['server','tool','input']],
   plugin:['Invoke a configured local plugin with a JSON input object.',['server','input']]
 }
-const reads=new Set(['read_file','list_files','search','glob','read_notebook','open_tabs','terminal_output','diagnostics','skill','ask_user','update_tasks','delegate','task_output','task_stop'])
+const reads=new Set(['read_file','list_files','search','glob','read_notebook','open_tabs','terminal_output','diagnostics','skill','ask_user','update_tasks','delegate','task_output','task_stop','browser'])
 export function tools(mode:Mode,skills:string[],configured:string[],env?:Environment):Tool[]{
   if(mode==='ask')return []
-  return Object.entries(schemas).filter(([name])=>(!env?.blockCommands||!['mcp','plugin','run_command','delegate'].includes(name))&&(mode!=='plan'||reads.has(name))&&(name!=='delegate'||!!env?.agents?.length&&!!env.delegate)&&(name!=='update_tasks'||!!env?.tasks)&&(name!=='skill'||skills.length)&&(!['mcp','plugin'].includes(name)||configured.some(s=>s.startsWith(name+':')))).map(([name,[description,keys]])=>{
+  return Object.entries(schemas).filter(([name])=>(!env?.blockCommands||!['mcp','plugin','run_command','delegate'].includes(name))&&(mode!=='plan'||reads.has(name))&&(name!=='browser'||!!env?.obscura)&&(name!=='delegate'||!!env?.agents?.length&&!!env.delegate)&&(name!=='update_tasks'||!!env?.tasks)&&(name!=='skill'||skills.length)&&(!['mcp','plugin'].includes(name)||configured.some(s=>s.startsWith(name+':')))).map(([name,[description,keys]])=>{
     const properties:Data={};for(const k of keys){const key=k.replace('?','');properties[key]=key==='items'?{type:'array',items:{type:'object',properties:{content:{type:'string'},status:{type:'string',enum:['pending','in_progress','completed']}},required:['content','status'],additionalProperties:false}}:['args','choices'].includes(key)?{type:'array',items:{type:'string'}}:key==='input'?{type:'object'}:['background','regex','ignore_case','replace_all','multi_select'].includes(key)?{type:'boolean'}:['start','end','index'].includes(key)?{type:'integer',minimum:1}:{type:'string'}}
     return {name,description,parameters:{type:'object',properties,required:keys.filter(k=>!k.endsWith('?')),additionalProperties:false}}
   })
@@ -48,6 +49,15 @@ export async function invoke(c:Call,env:Environment):Promise<{result:string;diff
     signal.throwIfAborted();guard()
   }
   const arg=(key:string)=>required(a[key],4096)
+  if(name==='browser'){
+    const action=arg('action'),input=a.input&&typeof a.input==='object'&&!Array.isArray(a.input)?a.input as Data:{}
+    if(mode!=='bypass'&&policy!=='allow'&&action!=='tools/list'&&!env.readApproved()){
+      const d=await approve({id,kind:'read',title:`访问浏览器 · ${action}`,detail:JSON.stringify(input,null,2)+'\n\n结果将发送给当前模型。',canRemember:policy!=='ask'})
+      check(d.approved,d.note||'用户拒绝浏览器操作')
+    }
+    const result=await env.obscura!(action,input,signal)
+    return {result}
+  }
   if(name==='update_tasks'){
     const items=taskPlan(a);env.tasks!(items);return {result:`已更新 ${items.length} 项任务`}
   }

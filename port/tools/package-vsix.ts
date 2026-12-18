@@ -37,6 +37,16 @@ try {
   ]) {
     cpSync(join(chat, path), join(stage, path), { recursive: true });
   }
+  const bundleIdx = process.argv.indexOf('--bundle-obscura');
+  if (bundleIdx !== -1 && process.argv[bundleIdx + 1]) {
+    const targetPlatform = process.argv[bundleIdx + 1];
+    const srcBin = join(chat, 'bin', targetPlatform);
+    const dstBin = join(stage, 'bin', targetPlatform);
+    mkdirSync(dstBin, { recursive: true });
+    for (const file of ['obscura', 'obscura-worker', 'obscura.exe', 'obscura-worker.exe']) {
+      try { cpSync(join(srcBin, file), join(dstBin, file)); } catch {}
+    }
+  }
   const host = readFileSync(join(stage, 'dist/extension.cjs'), 'utf8');
   if (!host.includes('https://ide.kinocanvas.com') || host.includes('http://127.0.0.1:18994') || host.includes('data-entry=')) {
     throw Error('Production Webview required');
