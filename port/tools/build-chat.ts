@@ -22,7 +22,7 @@ export async function buildChatRelease(rustTarget?: string): Promise<string> {
 		'-p',
 		'kinoweft_ai',
 		'--bin',
-		'kinoweft-cli',
+		'kw',
 		...(rustTarget ? ['--target', rustTarget] : []),
 	].filter((arg): arg is string => arg !== undefined);
 	const result = Bun.spawn([cargo, ...args], {
@@ -34,7 +34,7 @@ export async function buildChatRelease(rustTarget?: string): Promise<string> {
 		throw new Error('KinoWeft CLI release build failed');
 	}
 	const target = process.env.CARGO_TARGET_DIR ?? join(root, 'native/target');
-	const file = join(target, ...(rustTarget ? [rustTarget] : []), 'release', process.platform === 'win32' ? 'kinoweft-cli.exe' : 'kinoweft-cli');
+	const file = join(target, ...(rustTarget ? [rustTarget] : []), 'release', process.platform === 'win32' ? 'kw.exe' : 'kw');
 	if (!existsSync(file)) {
 		throw new Error(`KinoWeft CLI release build did not produce ${file}`);
 	}

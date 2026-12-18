@@ -552,7 +552,7 @@ pub fn credential_lock(path: &Path) -> Result<File> {
 pub fn read_credential(path: &Path) -> Result<Vec<u8>> {
     let md = path
         .symlink_metadata()
-        .context("请先运行 kinoweft-cli login")?;
+        .context("请先运行 kw login")?;
     ensure!(md.is_file() && md.len() < 32768, "设备文件无效");
     #[cfg(unix)]
     {

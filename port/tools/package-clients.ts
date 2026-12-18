@@ -14,12 +14,12 @@ const archive = cliArtifact(version, target);
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const out = resolve(destination);
 const windows = target.startsWith('win32-');
-const exe = windows ? 'kinoweft-cli.exe' : 'kinoweft-cli';
+const exe = windows ? 'kw.exe' : 'kw';
 const bytes = readFileSync(binary);
 if (!bytes.includes(Buffer.from('https://ide.kinocanvas.com')) || bytes.includes(Buffer.from('http://127.0.0.1:18994'))) throw Error('Production CLI required');
 if (target === `${process.platform}-${process.arch}`) {
   const info = execFileSync(resolve(binary), ['--version'], { encoding:'utf8' });
-  if (!info.includes(`kinoweft-cli ${version} · KW1 · stdio/1`)) throw Error('CLI release does not match the product');
+  if (!info.includes(`kw ${version} · KW1 · stdio/1`)) throw Error('CLI release does not match the product');
 } else if (!target.startsWith('darwin-') || process.platform !== 'darwin') throw Error('Only macOS cross builds are supported');
 if (target.startsWith('darwin-')) execFileSync('lipo', [binary, '-verify_arch', target.endsWith('arm64') ? 'arm64' : 'x86_64']);
 const scratch = mkdtempSync(join(tmpdir(), 'kinoweft-package-'));

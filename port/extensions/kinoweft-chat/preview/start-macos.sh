@@ -17,7 +17,7 @@ mkdir -p "$RUNTIME"
 APP="$RUNTIME/KinoWeft.app"
 EXT=Contents/Resources/app/extensions/kinoweft-chat
 LOCAL="$PWD/.cache/local"
-CLI="bin/darwin-$(node -p 'process.arch')/kinoweft-cli"
+CLI="bin/darwin-$(node -p 'process.arch')/kw"
 if [[ ! -x "$TEMPLATE/Contents/MacOS/rscode" || ! -d "$TEMPLATE/$EXT" ]]; then
   echo "Missing desktop build at $TEMPLATE" >&2
   exit 1

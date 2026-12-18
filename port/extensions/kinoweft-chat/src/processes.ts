@@ -26,7 +26,7 @@ export function configuredTools(data:Data){
   }
   return configured
 }
-export const cliFile=process.platform==='win32'?'kinoweft-cli.exe':'kinoweft-cli'
+export const cliFile=process.platform==='win32'?'kw.exe':'kw'
 export const bundledCli=(dir:string)=>join(dir,'bin',`${process.platform}-${process.arch}`,cliFile)
 type Invocation={toolUseId?:string;exit?:(code:number|null)=>void;root:string;session:string;mode:Mode;signal:AbortSignal;name:string;args:Data;notify:()=>void;confirm:(proposal:Data)=>Promise<{partial?:string; title?:string}>;restore?:boolean}
 export function cliEnv(){const env:NodeJS.ProcessEnv={};for(const key of ['PATH','HOME','USER','SHELL','TMPDIR','TEMP','TMP','LANG','LC_ALL','SystemRoot','WINDIR','USERPROFILE','PATHEXT','APPDATA','LOCALAPPDATA'])if(process.env[key])env[key]=process.env[key];return env}

@@ -137,7 +137,7 @@ export async function copyAppFiles(app: string, extensionsDir: string, platform:
 		if (bundledChat && cli) {
 			const bin = join(app, 'extensions', 'kinoweft-chat', 'bin', `${platform}-${arch}`);
 			mkdirSync(bin, { recursive: true });
-			cpSync(cli, join(bin, platform === 'win32' ? 'kinoweft-cli.exe' : 'kinoweft-cli'));
+			cpSync(cli, join(bin, platform === 'win32' ? 'kw.exe' : 'kw'));
 		}
 	}
 	for (const patch of new Bun.Glob('port/patches/extensions-*.patch').scanSync(root)) {

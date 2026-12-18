@@ -21,11 +21,11 @@ use std::{
 };
 
 const HELP: &str = r#"KinoWeft CLI · 织序
-  kinoweft-cli login [--no-open] | logout         浏览器设备授权或退出
-  kinoweft-cli models | account | checkin | usage 模型、账户与用量
-  kinoweft-cli history [搜索词]                    搜索当前工作区的会话
-  kinoweft-cli chat [选项] [问题]                   交互式会话或单次提问
-  kinoweft-cli serve --stdio --workspace PATH --mode MODE
+  kw login [--no-open] | logout                   浏览器设备授权或退出
+  kw models | account | checkin | usage           模型、账户与用量
+  kw history [搜索词]                              搜索当前工作区的会话
+  kw chat [选项] [问题]                            交互式会话或单次提问
+  kw serve --stdio --workspace PATH --mode MODE
 
 选项  --model ID  --effort LEVEL  --mode ask|edits|plan|agent  --workspace PATH
       --resume ID  --continue  -p, --print  --output-format text|json|stream-json
@@ -447,7 +447,7 @@ fn run() -> Result<()> {
     }
     if matches!(command, "--version" | "-v") {
         let version = option_env!("KINOWEFT_RELEASE").unwrap_or(env!("CARGO_PKG_VERSION"));
-        println!("kinoweft-cli {version} · KW1 · stdio/1");
+        println!("kw {version} · KW1 · stdio/1");
         return Ok(());
     }
     let tail = args.get(1..).unwrap_or_default();

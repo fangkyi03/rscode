@@ -10,7 +10,7 @@ import { check, isData } from './types.ts'
 type CliRelease = { platform: string; version: string; url: string; sha256: string; archive?: string }
 type PublicCatalog = { cli_downloads?: CliRelease[] }
 
-const executable = process.platform === 'win32' ? 'kinoweft-cli.exe' : 'kinoweft-cli'
+const executable = process.platform === 'win32' ? 'kw.exe' : 'kw'
 const platform = `${process.platform}-${process.arch}`
 
 function validRelease(value: unknown): value is CliRelease {
