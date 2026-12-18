@@ -194,7 +194,30 @@ fn is_executable(path: &Path) -> bool {
 }
 
 pub fn inspect_bridge_script(explicit_script: Option<&Path>) -> BridgeScriptInspection {
+    if explicit_script.is_none()
+        && std::env::var_os(BRIDGE_SCRIPT_ENV_VAR).is_none()
+        && current_exe_is_native_cli()
+        && let Some(path) = resolve_native_bridge_path()
+    {
+        return BridgeScriptInspection {
+            explicit_path: None,
+            env_path: None,
+            candidates: vec![BridgeCandidateInspection {
+                source: "native-bridge".to_owned(),
+                is_file: true,
+                path: path.clone(),
+            }],
+            resolved_path: Some(path),
+            error: None,
+        };
+    }
     BridgeScriptResolver::from_process(explicit_script).inspect()
+}
+
+fn current_exe_is_native_cli() -> bool {
+    current_exe_path()
+        .and_then(|path| path.file_name().map(|name| name.to_string_lossy().into_owned()))
+        .is_some_and(|name| matches!(name.as_str(), "kw" | "claude-rs"))
 }
 
 pub fn inspect_bridge_runtime() -> BridgeRuntimeInspection {
