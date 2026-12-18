@@ -174,7 +174,7 @@ fn write_resume_hint(
     mut writer: impl std::io::Write,
     session_id: impl std::fmt::Display,
 ) -> std::io::Result<()> {
-    writeln!(writer, "\r\nResume this session: claude-rs resume {session_id}")
+    writeln!(writer, "\r\nResume this session: kw resume {session_id}")
 }
 
 #[cfg(test)]
