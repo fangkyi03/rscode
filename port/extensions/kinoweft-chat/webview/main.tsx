@@ -36,6 +36,7 @@ import {
   Bookmark,
   GitBranch,
   Clock3,
+  Globe,
   Hand,
   TextSelect,
   MessageSquare,
@@ -72,6 +73,7 @@ import { ModelMenu } from './model-menu.tsx'
 import { Find } from './find.tsx'
 import { ApprovalBox } from './approval.tsx'
 import { ReplySelection, SidePanel } from './side.tsx'
+import { BrowserPanel } from './browser.tsx'
 import './style.css'
 declare function acquireVsCodeApi(): {
   postMessage: (m: Action) => void
@@ -159,7 +161,10 @@ const effortHints: Record<Effort, string> = {
   max: '模型支持的最高强度，耗时可能更长',
 }
 const modeOrder: Mode[] = ['agent', 'edits', 'bypass', 'plan']
-const nextMode = (mode: Mode) => modeOrder[(modeOrder.indexOf(mode) + 1) % modeOrder.length]
+const nextMode = (mode: Mode, allowBypass = true) => {
+  const order = allowBypass ? modeOrder : modeOrder.filter((m) => m !== 'bypass')
+  return order[(order.indexOf(mode) + 1) % order.length]
+}
 const descriptions = {
   ask: '当前工作区或模型无法使用工具',
   plan: '读取和分析代码，先审阅方案',
@@ -168,7 +173,8 @@ const descriptions = {
   bypass: '自动允许读取、编辑、命令与外部工具（仅可信工作区）',
 }
 function App() {
-  const [side, showSide] = useState(false),
+  const [side, showSide] = useState(false)
+  const [browserOpen, showBrowser] = useState(false),
     [sideDraft, writeSide] = useState('')
   const [recall] = useState(() => new Recall())
   const [searchingFiles, setSearchingFiles] = useState(false)
@@ -426,6 +432,11 @@ function App() {
       } else if (m.type === 'snippet' && m.session === current.current) {
         change((drafts[current.current] || '') + m.text)
         focus()
+      } else if (m.type === 'browserNavigate' && typeof m.url === 'string' && m.url.trim()) {
+        page('')
+        showSide(false)
+        showBrowser(true)
+        send('browserNavigate', { url: m.url.trim() })
       }
     }
     const focused = () => send('focused', { value: document.hasFocus() })
@@ -477,9 +488,9 @@ function App() {
         send(e.shiftKey ? 'newTab' : 'editorFocus')
         return
       }
-      if (menu === 'mode' && v && e.shiftKey && e.key === 'Tab') {
+      if (v?.profile && e.shiftKey && e.key === 'Tab' && (!menu || menu === 'mode')) {
         e.preventDefault()
-        if (!e.repeat) send('mode', { mode: nextMode(v.session.mode) })
+        if (!e.repeat) send('mode', { mode: nextMode(v.session.mode, v.allowDangerouslySkipPermissions !== false) })
         return
       }
       if (
@@ -929,6 +940,17 @@ function App() {
         <span class="spacer" />
         {!subpage && (
           <>
+            <Icon
+              label={browserOpen ? '关闭浏览器侧边栏' : '打开浏览器侧边栏'}
+              active={browserOpen || !!s.browser?.busy}
+              onClick={() => {
+                const next = !browserOpen
+                showBrowser(next)
+                if (next) showSide(false)
+              }}
+            >
+              <Globe />
+            </Icon>
             <Icon label="更多操作" active={menu === 'more'} onClick={() => toggle('more')}>
               <Ellipsis />
             </Icon>
@@ -959,7 +981,7 @@ function App() {
       </div>
     </header>
   )
-  const welcome = <Start s={s} send={send} />
+  const welcome = <Start s={s} send={send} onSuggest={(text) => { change(text); focus() }} />
   const content = (
     <div
       ref={body}
@@ -1133,6 +1155,32 @@ function App() {
           />
         </label>
       ))}
+      <h3>高级与权限</h3>
+      {(
+        [
+          'allowDangerouslySkipPermissions',
+          'promptSuggestions',
+          'continueAfterReload',
+          'useTerminal',
+        ] as const
+      ).map((k) => (
+        <label class="line">
+          {
+            {
+              allowDangerouslySkipPermissions: '允许跳过全部确认（Bypass 模式）',
+              promptSuggestions: '显示快捷提问建议',
+              continueAfterReload: '重载窗口后恢复上次会话',
+              useTerminal: '优先在集成终端启动 CLI',
+            }[k]
+          }
+          <span class="spacer" />
+          <input
+            type="checkbox"
+            checked={s[k] ?? (k !== 'useTerminal')}
+            onChange={(e) => send('setting', { key: k, value: e.currentTarget.checked })}
+          />
+        </label>
+      ))}
       <button class="line" onClick={() => page('permissions')}>
         <ShieldCheck />
         工具与权限
@@ -1213,7 +1261,7 @@ function App() {
         ) : screen === 'permissions' ? (
           <section class="settings">
             <p>{s.trusted ? '当前工作区已受信任。' : '请在编辑器中信任本机工作区，再使用工具。'}</p>
-            {(['agent', 'edits', 'bypass', 'plan'] as Mode[]).map((mode) => (
+            {(s.allowDangerouslySkipPermissions !== false ? (['agent', 'edits', 'bypass', 'plan'] as Mode[]) : (['agent', 'edits', 'plan'] as Mode[])).map((mode) => (
               <button
                 class="line"
                 onClick={() => {
@@ -1380,7 +1428,7 @@ function App() {
               <kbd>Shift</kbd> + <kbd>Tab</kbd> 切换
             </small>
           </div>
-          {modeOrder.map((m) =>
+          {(s.allowDangerouslySkipPermissions !== false ? modeOrder : modeOrder.filter((m) => m !== 'bypass')).map((m) =>
             menuItem(
               modes[m],
               m === 'plan' ? <Lightbulb /> : m === 'agent' ? <Hand /> : m === 'bypass' ? <ShieldOff /> : <ShieldCheck />,
@@ -1753,7 +1801,7 @@ function App() {
                     </button>
                   )}
                 <button
-                  class="mode-picker"
+                  class={`mode-picker mode-${s.session.mode}`}
                   aria-expanded={menu === 'mode'}
                   aria-haspopup="menu"
                   onClick={() => toggle('mode')}
@@ -1811,13 +1859,25 @@ function App() {
       {subpage ? (
         secondary
       ) : (
-        <>
-          {content}
-          {footer}
-          {!screen && !rewind && !s.pending && !s.plan && !side && (
-            <ReplySelection key={s.session.id} session={s.session.id} use={useSelection} />
+        <div class="chat-layout">
+          <div class="chat-main">
+            {content}
+            {footer}
+            {!screen && !rewind && !s.pending && !s.plan && !side && (
+              <ReplySelection key={s.session.id} session={s.session.id} use={useSelection} />
+            )}
+          </div>
+          {!screen && !rewind && browserOpen && (
+            <BrowserPanel
+              s={s}
+              send={send}
+              close={() => {
+                showBrowser(false)
+                focus()
+              }}
+            />
           )}
-          {!screen && !rewind && side && (
+          {!screen && !rewind && side && !browserOpen && (
             <SidePanel
               key={s.session.id}
               s={s}
@@ -1830,7 +1890,7 @@ function App() {
               }}
             />
           )}
-        </>
+        </div>
       )}
       {rewind && (
         <Rewind

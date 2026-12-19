@@ -5,7 +5,7 @@ import { constants } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
-import type { Data } from './types.ts'
+import type { BrowserState, Data } from './types.ts'
 
 const OBSCURA_VERSION = 'v0.2.9'
 const BASE_URL = `https://github.com/h4ckf0r0day/obscura/releases/download/${OBSCURA_VERSION}`
@@ -94,10 +94,123 @@ export class ObscuraClient {
   private pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>()
   private storage: string
   private extensionPath: string
+  private viewportWidth = 960
+  private viewportHeight = 640
+  onChange?: () => void
+  state: BrowserState = { url: '', title: '', userControl: false, busy: false, updatedAt: 0 }
 
   constructor(storage: string, extensionPath: string) {
     this.storage = storage
     this.extensionPath = extensionPath
+  }
+
+  private emit() {
+    this.state = { ...this.state, updatedAt: Date.now() }
+    this.onChange?.()
+  }
+
+  setUserControl(take: boolean) {
+    this.state.userControl = take
+    this.emit()
+  }
+
+  async navigate(url: string) {
+    const target = /^https?:\/\//i.test(url.trim()) ? url.trim() : `https://${url.trim()}`
+    await this.runAction('browser_navigate', { url: target })
+  }
+
+  async refresh(width?: number, height?: number) {
+    if (typeof width === 'number' && width >= 200) this.viewportWidth = Math.round(width)
+    if (typeof height === 'number' && height >= 200) this.viewportHeight = Math.round(height)
+    await this.captureSnapshot()
+  }
+
+  async interact(data: Data) {
+    const kind = typeof data.kind === 'string' ? data.kind : ''
+    try {
+      await this.ensureStarted()
+      if (kind === 'click' && typeof data.x === 'number' && typeof data.y === 'number') {
+        const x = Math.round(data.x)
+        const y = Math.round(data.y)
+        const expr = `(() => {
+          const el = document.elementFromPoint(${x}, ${y});
+          if (!el) return 'none';
+          const target = el.closest('a,button,input,textarea,select,[role=button],[tabindex]') || el;
+          if (typeof target.focus === 'function') target.focus();
+          if (typeof target.click === 'function') target.click();
+          return target.tagName;
+        })()`
+        await this.rpc('tools/call', { name: 'browser_evaluate', arguments: { expression: expr } }, undefined, 15000)
+      } else if (kind === 'scroll' && typeof data.deltaY === 'number') {
+        const dir = data.deltaY >= 0 ? 'down' : 'up'
+        const amount = Math.max(80, Math.min(800, Math.abs(Math.round(data.deltaY))))
+        await this.rpc('tools/call', { name: 'browser_scroll', arguments: { direction: dir, amount } }, undefined, 15000)
+      } else if (kind === 'type' && typeof data.text === 'string' && data.text.length > 0) {
+        const safe = JSON.stringify(data.text)
+        const expr = `(() => {
+          const el = document.activeElement;
+          if (!el) return 'none';
+          if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') {
+            const start = el.selectionStart ?? el.value.length;
+            const end = el.selectionEnd ?? el.value.length;
+            el.value = el.value.slice(0, start) + ${safe} + el.value.slice(end);
+            el.dispatchEvent(new Event('input', { bubbles: true }));
+            return 'input';
+          }
+          if (el.isContentEditable) {
+            document.execCommand('insertText', false, ${safe});
+            return 'editable';
+          }
+          return 'ignored';
+        })()`
+        await this.rpc('tools/call', { name: 'browser_evaluate', arguments: { expression: expr } }, undefined, 15000)
+      } else if (kind === 'key' && typeof data.key === 'string') {
+        if (data.key === 'Backspace') {
+          const expr = `(() => {
+            const el = document.activeElement;
+            if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA')) {
+              el.value = el.value.slice(0, -1);
+              el.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+          })()`
+          await this.rpc('tools/call', { name: 'browser_evaluate', arguments: { expression: expr } }, undefined, 15000)
+        } else {
+          await this.rpc('tools/call', { name: 'browser_press_key', arguments: { key: data.key } }, undefined, 15000)
+        }
+      }
+    } catch {}
+    await this.captureSnapshot()
+  }
+
+  private async captureSnapshot() {
+    try {
+      await this.ensureStarted()
+      const snap = (await this.rpc('tools/call', { name: 'browser_snapshot', arguments: { max_chars: 200 } }, undefined, 15000)) as {
+        content?: { type?: string; text?: string }[]
+      }
+      const txt = (snap?.content ?? []).map((c) => c.text ?? '').join('\n')
+      const urlMatch = txt.match(/URL:\s*(\S+)/i)
+      const titleMatch = txt.match(/Title:\s*(.+)/i)
+      if (urlMatch) this.state.url = urlMatch[1].trim()
+      if (titleMatch) this.state.title = titleMatch[1].trim()
+    } catch {}
+    try {
+      const md = (await this.rpc('tools/call', { name: 'browser_markdown', arguments: { max_chars: 12000 } }, undefined, 15000)) as {
+        content?: { type?: string; text?: string }[]
+      }
+      const text = (md?.content ?? []).map((c) => (c.type === 'text' ? c.text ?? '' : '')).join('\n').trim()
+      if (text) this.state.markdown = text
+    } catch {}
+    try {
+      const shot = (await this.rpc('tools/call', { name: 'browser_screenshot', arguments: { width: this.viewportWidth, height: this.viewportHeight } }, undefined, 20000)) as {
+        content?: { type?: string; data?: string; mimeType?: string }[]
+      }
+      const img = (shot?.content ?? []).find((c) => c.type === 'image' && typeof c.data === 'string')
+      if (img?.data) {
+        this.state.screenshot = `data:${img.mimeType || 'image/png'};base64,${img.data}`
+      }
+    } catch {}
+    this.emit()
   }
 
   private async ensureStarted(): Promise<void> {
@@ -161,22 +274,47 @@ export class ObscuraClient {
   }
 
   async call(action: string, input: Data, signal?: AbortSignal): Promise<string> {
-    await this.ensureStarted()
-    if (action === 'tools/list') {
-      const res = (await this.rpc('tools/list', {}, signal)) as { tools?: { name: string; description?: string }[] }
-      const list = (res?.tools ?? []).map((t) => `${t.name}: ${t.description ?? ''}`).join('\n')
-      return list || 'No tools returned'
+    if (this.state.userControl && action !== 'tools/list') {
+      return '用户已接管浏览器控制权，当前已暂停 AI 自动操作。请告知用户已完成当前步骤或等待用户点击「交还 AI」后再继续操作。'
     }
-    const res = (await this.rpc('tools/call', { name: action, arguments: input }, signal)) as {
-      content?: { type?: string; text?: string }[]
-      isError?: boolean
+    return this.runAction(action, input, signal)
+  }
+
+  private async runAction(action: string, input: Data, signal?: AbortSignal): Promise<string> {
+    this.state.busy = true
+    if (action === 'browser_navigate' && typeof input.url === 'string') {
+      this.state.url = input.url
     }
-    const text = (res?.content ?? [])
-      .map((c) => (c.type === 'text' ? c.text ?? '' : `[${c.type ?? 'data'}]`))
-      .join('\n')
-      .trim()
-    if (res?.isError) throw new Error(text || `Obscura tool ${action} failed`)
-    return text.slice(0, 64000) || '(ok)'
+    this.emit()
+    try {
+      await this.ensureStarted()
+      if (action === 'tools/list') {
+        const res = (await this.rpc('tools/list', {}, signal)) as { tools?: { name: string; description?: string }[] }
+        const list = (res?.tools ?? []).map((t) => `${t.name}: ${t.description ?? ''}`).join('\n')
+        return list || 'No tools returned'
+      }
+      const res = (await this.rpc('tools/call', { name: action, arguments: input }, signal)) as {
+        content?: { type?: string; text?: string; data?: string; mimeType?: string }[]
+        isError?: boolean
+      }
+      for (const c of res?.content ?? []) {
+        if (c.type === 'image' && typeof c.data === 'string') {
+          this.state.screenshot = `data:${c.mimeType || 'image/png'};base64,${c.data}`
+        }
+      }
+      const text = (res?.content ?? [])
+        .map((c) => (c.type === 'text' ? c.text ?? '' : `[${c.type ?? 'data'}]`))
+        .join('\n')
+        .trim()
+      if (res?.isError) throw new Error(text || `Obscura tool ${action} failed`)
+      if (['browser_navigate', 'browser_click', 'browser_fill', 'browser_type', 'browser_press_key', 'browser_scroll'].includes(action)) {
+        void this.captureSnapshot()
+      }
+      return text.slice(0, 64000) || '(ok)'
+    } finally {
+      this.state.busy = false
+      this.emit()
+    }
   }
 
   dispose() {

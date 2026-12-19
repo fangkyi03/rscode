@@ -1,6 +1,6 @@
 import {useEffect,useLayoutEffect,useState,useRef} from 'preact/hooks'
 import {Check,ChevronRight,Gauge,RefreshCw,Search} from 'lucide-preact'
-import {effortLabels,modelKey,type Model,type PublicState} from '../src/types.ts'
+import {effortLabels,modelKey,orderedModels,type Model,type PublicState} from '../src/types.ts'
 
 type Props={s:PublicState;send:(type:string,data?:Record<string,unknown>)=>void;close:()=>void;effort:()=>void}
 function details(m:Model){
@@ -13,7 +13,7 @@ export function ModelMenu({s,send,close,effort}:Props){
  const [cursor,move]=useState<string>(),input=useRef<HTMLInputElement>(null)
  const selected=s.models.find(m=>modelKey(m)===s.session.model)
  const needle=query.trim().toLowerCase()
- const list=s.models.filter(m=>(!freeOnly||m.free)&&`${m.name} ${m.id} ${m.provider}`.toLowerCase().includes(needle))
+ const list=orderedModels(s.models.filter(m=>(!freeOnly||m.free)&&`${m.name} ${m.id} ${m.provider}`.toLowerCase().includes(needle)))
  const key=cursor??s.session.model
  const index=list.findIndex(m=>modelKey(m)===key)
  // A refresh can delete or reorder rows while the user is navigating the catalog.

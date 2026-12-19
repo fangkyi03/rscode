@@ -30,8 +30,8 @@ export type Summary=Omit<Session,'entries'|'revision'|'effort'|'plan'> & {excerp
 export type Row=Omit<Entry,'message'> & {role:Message['role'];text:string;tool?:string;calls?:string[]}
 export type Edit={id:string;session:string;turn:string;path:string;before:string|null;after:string|null;mode?:number;state:'pending'|'applied'|'reverted';time:number}
 export type Change=Pick<Edit,'id'|'turn'|'path'|'state'|'time'> & {added:number;removed:number}
-export type Approval={canAcceptEdits?:boolean;selected?:number[];decided?:number[];modified?:boolean;revision?:number;id:string;kind:'read'|'edit'|'delete'|'command'|'external'|'undo'|'question';title:string;detail:string;diff?:string;path?:string;choices?:string[];multiSelect?:boolean;canRemember?:boolean;hunks?:number;proposal?:Pick<Edit,'before'|'after'|'path'>}
-export type Decision={acceptEdits?:boolean;revision?:number;replacement?:string;approved:boolean;remember?:boolean;note?:string;selected?:number[]}
+export type Approval={canBypass?:boolean;canAcceptEdits?:boolean;selected?:number[];decided?:number[];modified?:boolean;revision?:number;id:string;kind:'read'|'edit'|'delete'|'command'|'external'|'undo'|'question';title:string;detail:string;diff?:string;path?:string;choices?:string[];multiSelect?:boolean;canRemember?:boolean;hunks?:number;proposal?:Pick<Edit,'before'|'after'|'path'>}
+export type Decision={bypass?:boolean;acceptEdits?:boolean;revision?:number;replacement?:string;approved:boolean;remember?:boolean;note?:string;selected?:number[]}
 export type Definition={name:string;description:string;path?:string;userOnly?:boolean;edits?:boolean}
 export type ProjectInfo={rules:string[];agents:Definition[];skills:Definition[];commands:Definition[];hooks:string[];configVersion?:string;configError?:string}
 export type Todo={content:string;status:'pending'|'in_progress'|'completed'}
@@ -40,10 +40,12 @@ export type Prompt={messageId?:string;text:string;attachments:Attachment[];mode:
 export type SideExchange={id:string;question:string;answer:string;pending?:boolean;error?:string}
 export type Phase='idle'|'thinking'|'streaming'|'approval'|'tool'|'stopping'
 export type AuthState={stage:'restoring'|'signedOut'|'opening'|'waiting'|'exchanging'|'expired'|'offline'|'signedIn'|'signingOut';error?:string;attempt?:string;opened?:boolean;canCopy?:boolean}
+export type BrowserState={url:string;title:string;screenshot?:string;markdown?:string;userControl:boolean;busy:boolean;updatedAt:number}
 export type PublicState={
+  browser?:BrowserState;
   transcriptWidth?:number;spinnerVerbs?:import('./preferences.ts').SpinnerVerbs;
   permissionRules?:import('./permissions.ts').PermissionRule[];workspaceRoot?:string;
-  scrollToBottomOnSend?:boolean;contextUsageThreshold?:number;showMessageTimestamps?:boolean;pinPrompt?:boolean;earlier?:boolean;later?:boolean;useCtrlEnterToSend?:boolean;escapeStopsGeneration?:boolean;enableNewConversationShortcut?:boolean;enableReopenClosedSessionShortcut?:boolean;
+  scrollToBottomOnSend?:boolean;contextUsageThreshold?:number;showMessageTimestamps?:boolean;pinPrompt?:boolean;earlier?:boolean;later?:boolean;useCtrlEnterToSend?:boolean;escapeStopsGeneration?:boolean;enableNewConversationShortcut?:boolean;enableReopenClosedSessionShortcut?:boolean;allowDangerouslySkipPermissions?:boolean;promptSuggestions?:boolean;continueAfterReload?:boolean;useTerminal?:boolean;
   claiming?:boolean;auth?:AuthState;localLogin?:boolean;
   scope:string;workspace:string;trusted:boolean;profile?:Profile;models:Model[];catalogVersion?:number;loading?:boolean;authBusy?:boolean;
   session:Summary;effort:Effort;rows:Row[];total:number;phase:Phase;activity?:string;plan?:PlanReview;queuePaused?:boolean;queue:{id:string;text:string;labels:string[];model?:string;mode?:Mode;effort?:Effort}[];changes:Change[];pending?:Approval;
@@ -56,6 +58,22 @@ export function check(ok:unknown,message:string):asserts ok { if(!ok)throw new E
 export function required(v:unknown,limit=1000){ check(typeof v==='string'&&v.trim()&&v.length<=limit,'参数无效');return v }
 export function err(e:unknown) {return e instanceof Error?e.message:String(e)}
 export const modelKey=(m:Model)=>`${m.source}:${m.id}`
+const modelFamilyRank=(model:Model)=>{
+ const text=`${model.provider} ${model.id} ${model.name}`.toLowerCase()
+ if(/\b(gpt|openai|o[134]-|chatgpt)\b/.test(text))return 0
+ if(/\b(claude|anthropic)\b/.test(text))return 1
+ if(/\b(gemini|google)\b/.test(text))return 2
+ if(/\b(deepseek)\b/.test(text))return 3
+ if(/\b(minimax|abab)\b/.test(text))return 4
+ return 5
+}
+/** The gateway response order is not a UI contract, so keep provider families stable. */
+export function orderedModels(models:Model[]){
+ return models.map((model,index)=>({model,index})).sort((a,b)=>{
+   const family=modelFamilyRank(a.model)-modelFamilyRank(b.model)
+   return family||a.index-b.index
+ }).map(item=>item.model)
+}
 export const MAX_BYTES=12_000_000
 export type Match=Pick<Row,'id'|'role'|'modelName'|'time'|'text'>
 export function preferredEffort(model:Model|undefined,saved:unknown,fallback:unknown){

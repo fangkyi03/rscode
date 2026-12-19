@@ -62,7 +62,12 @@ function Mascot(){
   {frames[frame].map((d,i)=><path key={i} d={d} fill={palette[i]}/>)}
  </svg>
 }
-export function Start({s,send}:Pick<Props,'s'|'send'>){
+const starterPrompts = [
+ '梳理当前项目结构与核心入口',
+ '检查最近的改动并指出潜在问题',
+ '运行测试并协助修复失败项',
+]
+export function Start({s,send,onSuggest}:Pick<Props,'s'|'send'>&{onSuggest?:(text:string)=>void}){
  const recent=s.recent.filter(r=>!r.archived&&r.id!==s.session.id).slice(0,3)
  return <>
  <div class="wordmark" role="img" aria-label="KinoWeft">
@@ -76,6 +81,12 @@ export function Start({s,send}:Pick<Props,'s'|'send'>){
     <span>{item.title||'未命名'}</span><small>{item.pending?'等待确认':item.running?'进行中':relative(item.updated)}</small>
    </button>)}
   </div>:<div class="welcome-hint">按 <kbd>Shift</kbd> <kbd>Tab</kbd> 切换权限模式</div>}
+  {s.workspace&&s.promptSuggestions!==false&&onSuggest&&<div class="recent-list" role="group" aria-label="快捷提问建议">
+   <small>试试这样问</small>
+   {starterPrompts.map(text=><button class="recent-item" key={text} onClick={()=>onSuggest(text)}>
+    <span>{text}</span>
+   </button>)}
+  </div>}
  </section>
  </>
 }

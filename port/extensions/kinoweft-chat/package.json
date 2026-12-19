@@ -73,26 +73,110 @@
       ]
     },
     "commands": [
-      {"command": "kinoweft.addCellToChat", "category": "KinoWeft", "title": "将单元格添加到聊天", "icon": "$(comment-discussion)"},
-      {"command": "kinoweft.resolveMergeConflicts", "category": "KinoWeft", "title": "解决合并冲突", "icon": "$(git-merge)"},
-      {"command": "kinoweft.newGroup", "title": "新建分组", "category": "KinoWeft", "icon": "$(new-folder)"},
-      {"command": "kinoweft.newGroupSession", "title": "在分组中新建会话", "category": "KinoWeft", "icon": "$(add)"},
-      {"command": "kinoweft.moveGroupUp", "title": "上移分组", "category": "KinoWeft"},
-      {"command": "kinoweft.moveGroupDown", "title": "下移分组", "category": "KinoWeft"},
-      {"command": "kinoweft.archiveMatchingSessions", "title": "归档符合筛选条件的会话", "category": "KinoWeft"},
-      {"command": "kinoweft.nextSession", "title": "下一个会话", "category": "KinoWeft"},
-      {"command": "kinoweft.previousSession", "title": "上一个会话", "category": "KinoWeft"},
-      {"command": "kinoweft.markSessionUnread", "title": "将当前会话标为未读", "category": "KinoWeft"},
-      {"command": "kinoweft.renameSessionTab", "title": "重命名当前会话", "category": "KinoWeft"},
-      {"command": "kinoweft.addSessionTabToGroup", "title": "将当前会话添加到分组", "category": "KinoWeft"},
-      {"command": "kinoweft.sessionMarkUnread", "title": "标为未读", "category": "KinoWeft"},
-      {"command": "kinoweft.sessionMarkRead", "title": "标为已读", "category": "KinoWeft"},
-      {"command": "kinoweft.sessionCopyId", "title": "复制会话 ID", "category": "KinoWeft"},
-      {"command": "kinoweft.archiveGroup", "title": "归档分组中的会话", "category": "KinoWeft"},
-      {"command": "kinoweft.fixTestFailure", "title": "用 KinoWeft 修复测试失败", "icon": "$(sparkle)"},
-      {"command": "kinoweft.openSidebar", "title": "在侧栏中打开聊天", "category": "KinoWeft"},
-      {"command": "kinoweft.quoteSelection", "title": "引用所选文字", "category": "KinoWeft"},
-      {"command": "kinoweft.askAboutSelection", "title": "临时追问所选文字", "category": "KinoWeft"},
+      {
+        "command": "kinoweft.addCellToChat",
+        "category": "KinoWeft",
+        "title": "将单元格添加到聊天",
+        "icon": "$(comment-discussion)"
+      },
+      {
+        "command": "kinoweft.resolveMergeConflicts",
+        "category": "KinoWeft",
+        "title": "解决合并冲突",
+        "icon": "$(git-merge)"
+      },
+      {
+        "command": "kinoweft.newGroup",
+        "title": "新建分组",
+        "category": "KinoWeft",
+        "icon": "$(new-folder)"
+      },
+      {
+        "command": "kinoweft.newGroupSession",
+        "title": "在分组中新建会话",
+        "category": "KinoWeft",
+        "icon": "$(add)"
+      },
+      {
+        "command": "kinoweft.moveGroupUp",
+        "title": "上移分组",
+        "category": "KinoWeft"
+      },
+      {
+        "command": "kinoweft.moveGroupDown",
+        "title": "下移分组",
+        "category": "KinoWeft"
+      },
+      {
+        "command": "kinoweft.archiveMatchingSessions",
+        "title": "归档符合筛选条件的会话",
+        "category": "KinoWeft"
+      },
+      {
+        "command": "kinoweft.nextSession",
+        "title": "下一个会话",
+        "category": "KinoWeft"
+      },
+      {
+        "command": "kinoweft.previousSession",
+        "title": "上一个会话",
+        "category": "KinoWeft"
+      },
+      {
+        "command": "kinoweft.markSessionUnread",
+        "title": "将当前会话标为未读",
+        "category": "KinoWeft"
+      },
+      {
+        "command": "kinoweft.renameSessionTab",
+        "title": "重命名当前会话",
+        "category": "KinoWeft"
+      },
+      {
+        "command": "kinoweft.addSessionTabToGroup",
+        "title": "将当前会话添加到分组",
+        "category": "KinoWeft"
+      },
+      {
+        "command": "kinoweft.sessionMarkUnread",
+        "title": "标为未读",
+        "category": "KinoWeft"
+      },
+      {
+        "command": "kinoweft.sessionMarkRead",
+        "title": "标为已读",
+        "category": "KinoWeft"
+      },
+      {
+        "command": "kinoweft.sessionCopyId",
+        "title": "复制会话 ID",
+        "category": "KinoWeft"
+      },
+      {
+        "command": "kinoweft.archiveGroup",
+        "title": "归档分组中的会话",
+        "category": "KinoWeft"
+      },
+      {
+        "command": "kinoweft.fixTestFailure",
+        "title": "用 KinoWeft 修复测试失败",
+        "icon": "$(sparkle)"
+      },
+      {
+        "command": "kinoweft.openSidebar",
+        "title": "在侧栏中打开聊天",
+        "category": "KinoWeft"
+      },
+      {
+        "command": "kinoweft.quoteSelection",
+        "title": "引用所选文字",
+        "category": "KinoWeft"
+      },
+      {
+        "command": "kinoweft.askAboutSelection",
+        "title": "临时追问所选文字",
+        "category": "KinoWeft"
+      },
       {
         "command": "kinoweft.toggleChat",
         "title": "打开 AI 聊天",
@@ -300,18 +384,63 @@
         "title": "移除分组并保留会话",
         "category": "KinoWeft",
         "icon": "$(ungroup-by-ref-type)"
+      },
+      {
+        "command": "kinoweft.acceptProposedDiff",
+        "title": "接受全部建议更改",
+        "category": "KinoWeft"
+      },
+      {
+        "command": "kinoweft.rejectProposedDiff",
+        "title": "拒绝全部建议更改",
+        "category": "KinoWeft"
+      },
+      {
+        "command": "kinoweft.insertAtMention",
+        "title": "插入 @ 文件引用",
+        "category": "KinoWeft"
+      },
+      {
+        "command": "kinoweft.openLinkInBrowser",
+        "title": "在内置浏览器中打开链接",
+        "category": "KinoWeft"
+      },
+      {
+        "command": "kinoweft.showLogs",
+        "title": "查看 KinoWeft 日志",
+        "category": "KinoWeft"
+      },
+      {
+        "command": "kinoweft.refreshSessionChanges",
+        "title": "刷新会话更改",
+        "category": "KinoWeft"
       }
     ],
     "menus": {
       "testing/message/context": [
-        {"command": "kinoweft.fixTestFailure", "when": "config.kinoweft.showFixActions && isWorkspaceTrusted", "group": "inline@2"}
+        {
+          "command": "kinoweft.fixTestFailure",
+          "when": "config.kinoweft.showFixActions && isWorkspaceTrusted",
+          "group": "inline@2"
+        }
       ],
       "testing/message/content": [
-        {"command": "kinoweft.fixTestFailure", "when": "config.kinoweft.showFixActions && isWorkspaceTrusted && !testMessage && !testResultOutdated"}
+        {
+          "command": "kinoweft.fixTestFailure",
+          "when": "config.kinoweft.showFixActions && isWorkspaceTrusted && !testMessage && !testResultOutdated"
+        }
       ],
       "webview/context": [
-        {"command": "kinoweft.quoteSelection", "when": "kinoweftSelection", "group": "navigation@1"},
-        {"command": "kinoweft.askAboutSelection", "when": "kinoweftSelection", "group": "navigation@2"}
+        {
+          "command": "kinoweft.quoteSelection",
+          "when": "kinoweftSelection",
+          "group": "navigation@1"
+        },
+        {
+          "command": "kinoweft.askAboutSelection",
+          "when": "kinoweftSelection",
+          "group": "navigation@2"
+        }
       ],
       "editor/context": [
         {
@@ -353,14 +482,30 @@
         }
       ],
       "notebook/cell/title": [
-        {"command": "kinoweft.addCellToChat", "when": "isWorkspaceTrusted", "group": "0_chat@1"}
+        {
+          "command": "kinoweft.addCellToChat",
+          "when": "isWorkspaceTrusted",
+          "group": "0_chat@1"
+        }
       ],
       "scm/resourceGroup/context": [
-        {"command": "kinoweft.resolveMergeConflicts", "when": "isWorkspaceTrusted && config.kinoweft.showFixActions && scmProvider == git && scmResourceGroup == merge", "group": "inline@0"},
-        {"command": "kinoweft.resolveMergeConflicts", "when": "isWorkspaceTrusted && config.kinoweft.showFixActions && scmProvider == git && scmResourceGroup == merge", "group": "z_chat@2"}
+        {
+          "command": "kinoweft.resolveMergeConflicts",
+          "when": "isWorkspaceTrusted && config.kinoweft.showFixActions && scmProvider == git && scmResourceGroup == merge",
+          "group": "inline@0"
+        },
+        {
+          "command": "kinoweft.resolveMergeConflicts",
+          "when": "isWorkspaceTrusted && config.kinoweft.showFixActions && scmProvider == git && scmResourceGroup == merge",
+          "group": "z_chat@2"
+        }
       ],
       "editor/title": [
-        {"command": "kinoweft.resolveMergeConflicts", "when": "isWorkspaceTrusted && config.kinoweft.showFixActions && !isInDiffEditor && !isMergeEditor && resource in git.mergeChanges", "group": "navigation@0"},
+        {
+          "command": "kinoweft.resolveMergeConflicts",
+          "when": "isWorkspaceTrusted && config.kinoweft.showFixActions && !isInDiffEditor && !isMergeEditor && resource in git.mergeChanges",
+          "group": "navigation@0"
+        },
         {
           "command": "kinoweft.toggleChat",
           "group": "navigation@1",
@@ -368,19 +513,58 @@
         }
       ],
       "commandPalette": [
-        {"command": "kinoweft.addCellToChat", "when": "isWorkspaceTrusted && activeEditor == workbench.editor.notebook"},
-        {"command": "kinoweft.resolveMergeConflicts", "when": "false"},
-        {"command": "kinoweft.newGroupSession", "when": "false"},
-        {"command": "kinoweft.moveGroupUp", "when": "false"},
-        {"command": "kinoweft.moveGroupDown", "when": "false"},
-        {"command": "kinoweft.archiveMatchingSessions", "when": "false"},
-        {"command": "kinoweft.sessionMarkUnread", "when": "false"},
-        {"command": "kinoweft.sessionMarkRead", "when": "false"},
-        {"command": "kinoweft.sessionCopyId", "when": "false"},
-        {"command": "kinoweft.archiveGroup", "when": "false"},
-        {"command": "kinoweft.fixTestFailure", "when": "false"},
-        {"command": "kinoweft.quoteSelection", "when": "false"},
-        {"command": "kinoweft.askAboutSelection", "when": "false"},
+        {
+          "command": "kinoweft.addCellToChat",
+          "when": "isWorkspaceTrusted && activeEditor == workbench.editor.notebook"
+        },
+        {
+          "command": "kinoweft.resolveMergeConflicts",
+          "when": "false"
+        },
+        {
+          "command": "kinoweft.newGroupSession",
+          "when": "false"
+        },
+        {
+          "command": "kinoweft.moveGroupUp",
+          "when": "false"
+        },
+        {
+          "command": "kinoweft.moveGroupDown",
+          "when": "false"
+        },
+        {
+          "command": "kinoweft.archiveMatchingSessions",
+          "when": "false"
+        },
+        {
+          "command": "kinoweft.sessionMarkUnread",
+          "when": "false"
+        },
+        {
+          "command": "kinoweft.sessionMarkRead",
+          "when": "false"
+        },
+        {
+          "command": "kinoweft.sessionCopyId",
+          "when": "false"
+        },
+        {
+          "command": "kinoweft.archiveGroup",
+          "when": "false"
+        },
+        {
+          "command": "kinoweft.fixTestFailure",
+          "when": "false"
+        },
+        {
+          "command": "kinoweft.quoteSelection",
+          "when": "false"
+        },
+        {
+          "command": "kinoweft.askAboutSelection",
+          "when": "false"
+        },
         {
           "command": "kinoweft.openSession",
           "when": "false"
@@ -431,7 +615,11 @@
         }
       ],
       "view/title": [
-        {"command": "kinoweft.newGroup", "when": "view == kinoweft.sessions", "group": "navigation@4"},
+        {
+          "command": "kinoweft.newGroup",
+          "when": "view == kinoweft.sessions",
+          "group": "navigation@4"
+        },
         {
           "command": "kinoweft.activeSessions",
           "when": "view == kinoweft.sessions",
@@ -454,15 +642,51 @@
         }
       ],
       "view/item/context": [
-        {"command": "kinoweft.newGroupSession", "when": "view == kinoweft.sessions && viewItem =~ /^group(-|$)/", "group": "1@0"},
-        {"command": "kinoweft.newGroup", "when": "view == kinoweft.sessions && viewItem =~ /^group(-|$)/", "group": "1@1"},
-        {"command": "kinoweft.moveGroupUp", "when": "view == kinoweft.sessions && viewItem =~ /^group-.*up/", "group": "2@4"},
-        {"command": "kinoweft.moveGroupDown", "when": "view == kinoweft.sessions && viewItem =~ /^group-.*down/", "group": "2@5"},
-        {"command": "kinoweft.archiveMatchingSessions", "when": "view == kinoweft.sessions && viewItem =~ /^group-.*matching$/", "group": "3@5"},
-        {"command": "kinoweft.sessionMarkUnread", "when": "view == kinoweft.sessions && viewItem =~ /^(grouped|session|archived)$/", "group": "3@2"},
-        {"command": "kinoweft.sessionMarkRead", "when": "view == kinoweft.sessions && viewItem =~ /^(grouped|session|archived)$/", "group": "3@3"},
-        {"command": "kinoweft.sessionCopyId", "when": "view == kinoweft.sessions && viewItem =~ /^(grouped|session|archived)$/", "group": "3@4"},
-        {"command": "kinoweft.archiveGroup", "when": "view == kinoweft.sessions && viewItem =~ /^group-.*all$/", "group": "3@5"},
+        {
+          "command": "kinoweft.newGroupSession",
+          "when": "view == kinoweft.sessions && viewItem =~ /^group(-|$)/",
+          "group": "1@0"
+        },
+        {
+          "command": "kinoweft.newGroup",
+          "when": "view == kinoweft.sessions && viewItem =~ /^group(-|$)/",
+          "group": "1@1"
+        },
+        {
+          "command": "kinoweft.moveGroupUp",
+          "when": "view == kinoweft.sessions && viewItem =~ /^group-.*up/",
+          "group": "2@4"
+        },
+        {
+          "command": "kinoweft.moveGroupDown",
+          "when": "view == kinoweft.sessions && viewItem =~ /^group-.*down/",
+          "group": "2@5"
+        },
+        {
+          "command": "kinoweft.archiveMatchingSessions",
+          "when": "view == kinoweft.sessions && viewItem =~ /^group-.*matching$/",
+          "group": "3@5"
+        },
+        {
+          "command": "kinoweft.sessionMarkUnread",
+          "when": "view == kinoweft.sessions && viewItem =~ /^(grouped|session|archived)$/",
+          "group": "3@2"
+        },
+        {
+          "command": "kinoweft.sessionMarkRead",
+          "when": "view == kinoweft.sessions && viewItem =~ /^(grouped|session|archived)$/",
+          "group": "3@3"
+        },
+        {
+          "command": "kinoweft.sessionCopyId",
+          "when": "view == kinoweft.sessions && viewItem =~ /^(grouped|session|archived)$/",
+          "group": "3@4"
+        },
+        {
+          "command": "kinoweft.archiveGroup",
+          "when": "view == kinoweft.sessions && viewItem =~ /^group-.*all$/",
+          "group": "3@5"
+        },
         {
           "command": "kinoweft.sessionInTab",
           "when": "view == kinoweft.sessions && (viewItem == session || viewItem == grouped)",
@@ -589,45 +813,96 @@
       "title": "KinoWeft Chat",
       "properties": {
         "kinoweft.autosave": {
-          "type": "boolean", "default": true, "scope": "application",
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
           "description": "本地工具读取或编辑文件前自动保存该文件的未保存更改。关闭后读取磁盘版本，编辑前需手动保存。"
         },
         "kinoweft.respectGitIgnore": {
-          "type": "boolean", "default": true, "scope": "application",
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
           "description": "在 @ 文件建议及自动附加的上下文中排除 .gitignore 匹配的文件。关闭后仍遵守 .ignore 和敏感文件限制。"
         },
         "kinoweft.focusView": {
-          "type": "boolean", "default": false, "scope": "application",
+          "type": "boolean",
+          "default": false,
+          "scope": "application",
           "description": "在对话中折叠工具调用，突出提问和回复。按 Ctrl+Alt+F 切换精简视图。"
         },
         "kinoweft.transcriptWidth": {
-          "type": "string", "enum": ["narrow", "medium", "wide"], "default": "wide", "scope": "application",
-          "enumItemLabels": ["窄 · 768 px", "中 · 960 px", "宽 · 1280 px"],
+          "type": "string",
+          "enum": [
+            "narrow",
+            "medium",
+            "wide"
+          ],
+          "default": "wide",
+          "scope": "application",
+          "enumItemLabels": [
+            "窄 · 768 px",
+            "中 · 960 px",
+            "宽 · 1280 px"
+          ],
           "description": "设置会话消息和输入框的最大宽度。"
         },
         "kinoweft.spinnerVerbs": {
-          "type": "object", "scope": "application", "default": {"mode": "append", "verbs": []},
+          "type": "object",
+          "scope": "application",
+          "default": {
+            "mode": "append",
+            "verbs": []
+          },
           "properties": {
-            "mode": {"type": "string", "enum": ["append", "replace"]},
-            "verbs": {"type": "array", "maxItems": 100, "items": {"type": "string", "maxLength": 50}}
+            "mode": {
+              "type": "string",
+              "enum": [
+                "append",
+                "replace"
+              ]
+            },
+            "verbs": {
+              "type": "array",
+              "maxItems": 100,
+              "items": {
+                "type": "string",
+                "maxLength": 50
+              }
+            }
           },
           "additionalProperties": false,
           "description": "自定义等待回复时显示的文字。append 追加到默认文案，replace 只使用自定义文案。"
         },
         "kinoweft.showFixActions": {
-          "type": "boolean", "default": true, "scope": "application",
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
           "description": "在错误、警告和测试失败消息中显示 AI 修复操作。"
         },
         "kinoweft.preferredLocation": {
-          "type": "string", "enum": ["sidebar", "panel"], "enumItemLabels": ["侧栏", "编辑器标签页"],
-          "default": "panel", "scope": "application", "description": "选择打开聊天的位置。"
+          "type": "string",
+          "enum": [
+            "sidebar",
+            "panel"
+          ],
+          "enumItemLabels": [
+            "侧栏",
+            "编辑器标签页"
+          ],
+          "default": "panel",
+          "scope": "application",
+          "description": "选择打开聊天的位置。"
         },
         "kinoweft.openSessionsInActiveGroup": {
-          "type": "boolean", "default": false, "scope": "application",
+          "type": "boolean",
+          "default": false,
+          "scope": "application",
           "description": "没有聊天分组时，使用当前编辑器分组打开会话。"
         },
         "kinoweft.lockEditorGroups": {
-          "type": "boolean", "default": true, "scope": "application",
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
           "description": "自动锁定新建的聊天分组，避免普通文件占用聊天区域。"
         },
         "kinoweft.attachSelection": {
@@ -753,6 +1028,26 @@
           "default": 14,
           "scope": "application",
           "description": "自动归档不活跃会话的天数。设为 0 关闭。未读、分组、置顶和待确认的会话会保留。"
+        },
+        "kinoweft.allowDangerouslySkipPermissions": {
+          "type": "boolean",
+          "default": true,
+          "description": "允许在可信工作区切换到跳过全部确认（Bypass）权限模式。"
+        },
+        "kinoweft.promptSuggestions": {
+          "type": "boolean",
+          "default": true,
+          "description": "在空白会话或回复后显示快捷提问建议。"
+        },
+        "kinoweft.continueAfterReload": {
+          "type": "boolean",
+          "default": true,
+          "description": "窗口重载后自动恢复上次活跃会话。"
+        },
+        "kinoweft.useTerminal": {
+          "type": "boolean",
+          "default": false,
+          "description": "优先在集成终端中启动 KinoWeft CLI。"
         }
       }
     }

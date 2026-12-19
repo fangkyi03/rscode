@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { mentionFilter } from '../src/mention-filter.ts'
 import { saveToolTarget } from '../src/files.ts'
 import { spinnerVerbs, transcriptPixels } from '../src/preferences.ts'
+import { orderedModels, type Model } from '../src/types.ts'
 
 test('mention filtering honors nested rules, keeps excluded directories closed and always applies .ignore',async t=>{
  const root=mkdtempSync(join(tmpdir(),'mentions-')),signal=new AbortController().signal
@@ -42,4 +43,18 @@ test('display preferences tolerate invalid JSON settings',()=>{
  assert.deepEqual(['narrow','medium','wide',null].map(transcriptPixels),[768,960,1280,1280])
  assert.deepEqual(spinnerVerbs({verbs:[false,'  等待  ','等待','a\nb','x'.repeat(51)]}),{mode:'append',verbs:['等待']})
  assert.equal(spinnerVerbs({mode:'replace',verbs:[]}),undefined)
+})
+test('model catalog keeps provider families in product order and preserves gateway order within a family',()=>{
+ const base=(id:string,provider:string):Model=>({id,name:id,provider,source:'cloud',tools:true,vision:false,free:false,context:1,max_output:1,input_price:0,output_price:0,cache_price:0})
+ const models=[
+   base('gemini-2.5','google'),
+   base('custom-gpt','custom'),
+   base('claude-3-7','anthropic'),
+   base('gpt-4.1','openai'),
+   base('deepseek-chat','deepseek'),
+   base('gemini-2.0','google'),
+ ]
+ assert.deepEqual(orderedModels(models).map(model=>model.id),[
+   'custom-gpt','gpt-4.1','claude-3-7','gemini-2.5','gemini-2.0','deepseek-chat',
+ ])
 })

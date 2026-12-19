@@ -64,25 +64,25 @@ type SideProps={s:PublicState;text:string;change:(v:string)=>void;close:()=>void
 export function SidePanel({s,text,change,close,send}:SideProps){
  const input=useRef<HTMLTextAreaElement>(null),thread=useRef<HTMLDivElement>(null)
  const items=s.sideThread??[],last=items.at(-1)
- const [height,size]=useState(300)
+ const [width,size]=useState(340)
  useLayoutEffect(()=>{
   const el=input.current
   if(!el)return
   el.style.height='auto'
-  el.style.height=Math.min(Math.max(46,height*.36),el.scrollHeight+2)+'px'
- },[text,height])
+  el.style.height=Math.min(180,el.scrollHeight+2)+'px'
+ },[text])
  useLayoutEffect(()=>{input.current?.focus();input.current?.setSelectionRange(text.length,text.length)},[])
  useLayoutEffect(()=>{const box=thread.current;if(box)box.scrollTop=box.scrollHeight},[last?.id,last?.answer,last?.pending])
  function submit(){
   if(!text.trim())return
   send('side',{text:text.trim()});change('');input.current?.focus()
  }
- const resize=(v:number)=>size(Math.max(170,Math.min(v,innerHeight*.7)))
- return <section class="side-panel" role="region" aria-label="临时追问" style={{height}}>
-  <div class="side-grip" role="separator" aria-label="调整追问面板高度" aria-orientation="horizontal" tabIndex={0}
+ const resize=(v:number)=>size(Math.max(240,Math.min(v,Math.min(600,innerWidth*0.55))))
+ return <aside class="side-panel" role="complementary" aria-label="临时追问" style={{width}}>
+  <div class="side-grip" role="separator" aria-label="调整追问侧边栏宽度" aria-orientation="vertical" tabIndex={0}
    onPointerDown={e=>{e.currentTarget.setPointerCapture(e.pointerId);e.preventDefault()}}
-   onPointerMove={e=>{if(e.currentTarget.hasPointerCapture(e.pointerId))resize(e.currentTarget.parentElement!.getBoundingClientRect().bottom-e.clientY)}}
-   onKeyDown={e=>{if(e.key==='ArrowUp'||e.key==='ArrowDown'){e.preventDefault();resize(height+(e.key==='ArrowUp'?20:-20))}}}/>
+   onPointerMove={e=>{if(e.currentTarget.hasPointerCapture(e.pointerId))resize(e.currentTarget.parentElement!.getBoundingClientRect().right-e.clientX)}}
+   onKeyDown={e=>{if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();resize(width+(e.key==='ArrowLeft'?24:-24))}}}/>
   <div class="side-title"><Sparkles/>临时追问<span class="spacer"/>
    <button class="icon" aria-label="清空临时追问" disabled={!items.length} onClick={()=>{send('clearSide');input.current?.focus()}}><Trash2/></button>
    <button class="icon" aria-label="关闭临时追问" onClick={close}><X/></button>
@@ -104,5 +104,5 @@ export function SidePanel({s,text,change,close,send}:SideProps){
    <div class="side-actions">{last?.pending&&!text.trim()?<button aria-label="停止临时追问" onClick={()=>send('stopSide')}><Square/></button>:
     <button aria-label="发送临时追问" disabled={!text.trim()||!s.models.some(m=>m.source+':'+m.id===s.session.model)} onClick={submit}><ArrowUp/></button>}</div>
   </div>
- </section>
+ </aside>
 }

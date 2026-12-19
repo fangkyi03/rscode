@@ -13,6 +13,7 @@ export interface Services {
   enhance?:(r:Conversation,env:Environment)=>void;
   history:History;transport:Transport;jobs:Jobs;root:string;trusted:boolean;models:Model[];skills:string[];configured:string[];maxSteps:number;maxPoints?:number;
   saveTarget?:Environment['saveTarget']
+  allowBypass?:()=>boolean
   editor:(kind:string,path?:string)=>string;guard:(file?:string)=>void;updated:(run:Conversation,full?:boolean)=>void;finished:(run:Conversation,cloud:boolean)=>void
 }
 export class Conversation {
@@ -44,6 +45,7 @@ export class Conversation {
   choose(id:string,decision:Decision){
     check(this.pending?.id===id&&this.decide,'该审批已结束')
     check(!decision.acceptEdits||decision.approved&&this.pending.kind==='edit'&&this.pending.canAcceptEdits,'当前操作只允许单次审批')
+    check(!decision.bypass||decision.approved&&this.pending.canBypass,'当前操作不允许切换跳过确认')
     this.decide(decision.approved&&this.editReview?this.editReview.confirm(decision):decision)
   }
   private approve:Approve=async a=>{
@@ -55,6 +57,7 @@ export class Conversation {
         clear();this.phase='tool';if(!d.approved&&this.queue.length)this.queuePaused=true
         try{signal.throwIfAborted();this.svc.guard();if(d.approved&&a.canRemember&&d.remember)this.readApproved=true;
           if(d.approved&&a.canAcceptEdits&&d.acceptEdits)this.session.mode='edits'
+          if(d.approved&&a.canBypass&&d.bypass)this.session.mode='bypass'
           resolve(d)}catch(e){reject(e)}
         this.notify(true)
       }
@@ -68,6 +71,8 @@ export class Conversation {
     const env:Environment|undefined=svc.trusted?{root:svc.root,history:svc.history,jobs:svc.jobs,session:this.session.id,turn:randomUUID(),mode:prompt.mode,signal,approve:this.approve,guard:svc.guard,saveTarget:svc.saveTarget,notify:()=>this.notify(),readApproved:()=>this.readApproved,editor:svc.editor,skills:svc.skills,configured:enabledTools(this.session,svc.configured)}:undefined
     if(env){
       env.acceptEdits=()=>this.session.mode==='edits'||this.session.mode==='bypass'
+      env.currentMode=()=>this.session.mode
+      env.allowBypass=()=>this.svc.allowBypass?.()!==false
       env.transport=transport;env.modelKey=prompt.model;env.tasks=items=>{this.todos=items;this.notify()};env.currentTasks=()=>this.todos
       svc.enhance?.(this,env)
       if(this.session.blockCommands){env.blockCommands=true;env.hooks=[];env.agents=[];env.configured=[]}
@@ -156,6 +161,7 @@ export class Conversation {
     this.queuePaused=false
     if(this.running||!this.queue.length){this.notify();return}
     const item=this.queue.shift()!
+    if(item.prompt.mode!=='plan'&&this.session.mode!=='ask'&&this.session.mode!=='plan')item.prompt.mode=this.session.mode
     try{this.submit(item.prompt)}catch(e){this.queue.unshift(item);this.queuePaused=true;this.error=err(e);this.notify()}
   }
   private currentPlan(id:string){

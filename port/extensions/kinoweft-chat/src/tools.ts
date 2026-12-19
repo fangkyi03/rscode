@@ -4,7 +4,7 @@ import {check,required,type Data,type Call,type Mode,type Edit,type Tool,type Jo
 import {reviewEdit, diffText,type Approve} from './files.ts'
 import {Jobs,parseCommand,showCommand} from './processes.ts'
 import type {History} from './history.ts'
-export type Environment={obscura?:(action:string,input:Data,signal:AbortSignal)=>Promise<string>;permission?:(name:string,args:Data)=>Promise<'allow'|'ask'|'deny'|undefined>;saveTarget?:(file:string,signal:AbortSignal)=>Promise<void>;blockCommands?:boolean;acceptEdits?:()=>boolean;transport?:import('./protocol.ts').Transport;modelKey?:string;hooks?:Hook[];agents?:string[];delegate?:(a:Data,toolUseId:string)=>Promise<string>;children?:()=>Job[];stopTask?:(id:string)=>boolean;tasks?:(items:Todo[])=>void;currentTasks?:()=>Todo[];root:string;history:History;jobs:Jobs;session:string;turn:string;mode:Mode;signal:AbortSignal;approve:Approve;guard:(file?:string)=>void;notify:()=>void;readApproved:()=>boolean;editor:(kind:string,path?:string)=>string;skills:string[];configured:string[]}
+export type Environment={obscura?:(action:string,input:Data,signal:AbortSignal)=>Promise<string>;permission?:(name:string,args:Data)=>Promise<'allow'|'ask'|'deny'|undefined>;saveTarget?:(file:string,signal:AbortSignal)=>Promise<void>;blockCommands?:boolean;acceptEdits?:()=>boolean;currentMode?:()=>Mode;allowBypass?:()=>boolean;transport?:import('./protocol.ts').Transport;modelKey?:string;hooks?:Hook[];agents?:string[];delegate?:(a:Data,toolUseId:string)=>Promise<string>;children?:()=>Job[];stopTask?:(id:string)=>boolean;tasks?:(items:Todo[])=>void;currentTasks?:()=>Todo[];root:string;history:History;jobs:Jobs;session:string;turn:string;mode:Mode;signal:AbortSignal;approve:Approve;guard:(file?:string)=>void;notify:()=>void;readApproved:()=>boolean;editor:(kind:string,path?:string)=>string;skills:string[];configured:string[]}
 const schemas:Record<string,[string,string[]]>={
   read_file:['Read text from a workspace file. Optional 1-based start and end lines.',['path','start?','end?']],
   list_files:['List workspace files and folders. Use . for the workspace root.',['path']],
@@ -39,7 +39,8 @@ export function tools(mode:Mode,skills:string[],configured:string[],env?:Environ
 }
 export async function invoke(c:Call,env:Environment):Promise<{result:string;diff?:string}>{
   const {guard,root,signal,approve,mode}=env;guard();signal.throwIfAborted()
-  check(tools(mode,env.skills,env.configured,env).some(t=>t.name===c.name),'此模式下不允许使用该工具')
+  const liveMode=()=>env.currentMode?.()??mode
+  check(tools(liveMode(),env.skills,env.configured,env).some(t=>t.name===c.name),'此模式下不允许使用该工具')
   const a=c.arguments,name=c.name,id=randomUUID()
   const policy=await env.permission?.(name,a)
   signal.throwIfAborted();guard()
@@ -51,7 +52,7 @@ export async function invoke(c:Call,env:Environment):Promise<{result:string;diff
   const arg=(key:string)=>required(a[key],4096)
   if(name==='browser'){
     const action=arg('action'),input=a.input&&typeof a.input==='object'&&!Array.isArray(a.input)?a.input as Data:{}
-    if(mode!=='bypass'&&policy!=='allow'&&action!=='tools/list'&&!env.readApproved()){
+    if(liveMode()!=='bypass'&&policy!=='allow'&&action!=='tools/list'&&!env.readApproved()){
       const d=await approve({id,kind:'read',title:`访问浏览器 · ${action}`,detail:JSON.stringify(input,null,2)+'\n\n结果将发送给当前模型。',canRemember:policy!=='ask'})
       check(d.approved,d.note||'用户拒绝浏览器操作')
     }
@@ -64,7 +65,9 @@ export async function invoke(c:Call,env:Environment):Promise<{result:string;diff
   if(name==='delegate')return {result:await env.delegate!(a,c.id)}
   if(name==='task_stop'){
     const taskId=arg('id');check([...env.jobs.list(env.session),...env.children?.()??[]].some(j=>j.id===taskId&&j.state==='running'),'当前任务未运行')
-    const d=await approve({id,kind:'command',title:'停止任务',detail:taskId});check(d.approved,'已取消停止任务')
+    if(liveMode()!=='bypass'||env.blockCommands){
+      const d=await approve({id,kind:'command',title:'停止任务',detail:taskId});check(d.approved,'已取消停止任务')
+    }
     if(!env.stopTask?.(taskId))env.jobs.stop(taskId,env.session);return {result:'已请求停止任务'}
   }
   if(name==='ask_user'){
@@ -75,8 +78,11 @@ export async function invoke(c:Call,env:Environment):Promise<{result:string;diff
   }
   if(['terminal_output','open_tabs','diagnostics'].includes(name)){
     const preview=env.editor(name,typeof a.path==='string'?a.path:undefined)
-    const d=await approve({id,kind:'read',title:({open_tabs:'读取打开的标签页',diagnostics:'读取诊断信息',terminal_output:'读取终端输出'} as Record<string,string>)[name],detail:preview+'\n\n结果将发送给当前模型。'})
-    check(d.approved,d.note||'用户拒绝读取');await validate();return {result:preview}
+    if(liveMode()!=='bypass'){
+      const d=await approve({id,kind:'read',title:({open_tabs:'读取打开的标签页',diagnostics:'读取诊断信息',terminal_output:'读取终端输出'} as Record<string,string>)[name],detail:preview+'\n\n结果将发送给当前模型。'})
+      check(d.approved,d.note||'用户拒绝读取')
+    }
+    await validate();return {result:preview}
   }
   if(name==='task_output'){const task=[...env.jobs.list(env.session),...env.children?.()??[]].find(v=>v.id===a.id);check(task,'找不到该任务');return {result:`${task.state}\n${task.output}`}}
   if(name==='skill')check(env.skills.includes(arg('name')),'未找到当前工作区技能')
@@ -89,12 +95,12 @@ export async function invoke(c:Call,env:Environment):Promise<{result:string;diff
     signal.throwIfAborted();guard(file)
   }
   let staged:Edit|undefined,partial=false
-  const bridgeMode=mode==='bypass'?'edits':mode
+  const bridgeMode=liveMode()==='bypass'?'edits':liveMode()
   const result=await env.jobs.invoke({root,mode:bridgeMode,signal,session:env.session,toolUseId:c.id,name,args:a,notify:env.notify,confirm:async proposal=>{
     guard();signal.throwIfAborted()
     if(reads.has(name)){
       check(proposal.kind==='read','工具请求不匹配')
-      if(mode!=='bypass'&&(policy==='ask'||(policy!=='allow'&&!env.readApproved()))){
+      if(liveMode()!=='bypass'&&(policy==='ask'||(policy!=='allow'&&!env.readApproved()))){
         const d=await approve({id,kind:'read',title:({read_file:'读取文件',list_files:'列出目录',search:'搜索工作区',glob:'匹配文件',read_notebook:'读取 Notebook 单元格',skill:'加载工作区技能'} as Record<string,string>)[name],detail:JSON.stringify(a,null,2)+'\n\n结果将发送给当前模型。',canRemember:policy!=='ask'})
         check(d.approved,d.note||'用户拒绝读取')
       }
@@ -106,7 +112,7 @@ export async function invoke(c:Call,env:Environment):Promise<{result:string;diff
       const file=arg('path'),{before,after}=proposal
       check(proposal.kind==='edit'&&file===proposal.path&&(before===null||typeof before==='string')&&(after===null||typeof after==='string'),'文件更改提案不完整')
       const e:Edit={id,session:env.session,turn:env.turn,path:file,before,after,mode:typeof proposal.mode==='number'?proposal.mode:undefined,state:'pending',time:Date.now()}
-      const approved=await reviewEdit(e,approve,()=>{signal.throwIfAborted();guard(file)},mode==='bypass'||policy==='allow'||policy!=='ask'&&(env.acceptEdits?.()??mode==='edits'))
+      const approved=await reviewEdit(e,approve,()=>{signal.throwIfAborted();guard(file)},liveMode()==='bypass'||policy==='allow'||policy!=='ask'&&(env.acceptEdits?.()??liveMode()==='edits'))
       await validate();guard(file)
       env.history.stage(approved);staged=approved;partial=after!==approved.after
       return partial?{partial:approved.after!}:{}
@@ -118,10 +124,10 @@ export async function invoke(c:Call,env:Environment):Promise<{result:string;diff
       check(command.program===requested.program&&JSON.stringify(command.args)===JSON.stringify(requested.args),'命令提案与授权范围不匹配')
       await validate();return {title}
     }
-    if(mode==='bypass'&&!env.blockCommands){
+    if(liveMode()==='bypass'&&!env.blockCommands){
       await validate();return {title}
     }
-    const d=await approve({id,kind:external?'external':'command',title:external?`${name} · ${arg('server')}`:proposal.background?'运行后台命令':'运行终端命令',detail:`${title}\n${name==='mcp'?JSON.stringify({tool:a.tool,input:a.input},null,2)+'\n':''}\n工作目录 ${root}\n此进程以当前用户权限运行，可访问网络和工作区外文件。输出会发送给模型。命令操作无法自动撤销。`})
+    const d=await approve({id,kind:external?'external':'command',canBypass:!env.blockCommands&&env.allowBypass?.()!==false,title:external?`${name} · ${arg('server')}`:proposal.background?'运行后台命令':'运行终端命令',detail:`${title}\n${name==='mcp'?JSON.stringify({tool:a.tool,input:a.input},null,2)+'\n':''}\n工作目录 ${root}\n此进程以当前用户权限运行，可访问网络和工作区外文件。输出会发送给模型。命令操作无法自动撤销。`})
     check(d.approved,d.note||'用户拒绝执行');await validate();return {title}
   }})
   if(staged){env.history.mark(staged.session,id,'applied');return {result:result+(partial?'，只应用了部分修改，请重新读取文件。':'，可在会话中撤销。'),diff:diffText(staged)}}

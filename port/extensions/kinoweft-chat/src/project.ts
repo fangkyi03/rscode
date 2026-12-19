@@ -102,7 +102,8 @@ export function taskPlan(data:Data):Todo[]{
  })
 }
 export async function runHooks(env:Environment|undefined,event:HookEvent,tool?:string){
- if(!env||!['agent','edits','bypass'].includes(env.mode))return
+ const liveMode=env?.currentMode?.()??env?.mode
+ if(!env||!liveMode||!['agent','edits','bypass'].includes(liveMode))return
  for(const hook of env.hooks??[]){
    if(hook.event!==event||hook.tool&&hook.tool!==tool)continue
    env.guard();env.signal.throwIfAborted()
@@ -111,7 +112,7 @@ export async function runHooks(env:Environment|undefined,event:HookEvent,tool?:s
    check(await env.permission?.('hook',{program:hook.program,args})!=='deny','权限规则已拒绝此 Hook')
    const title=`Hook · ${event}${tool?' · '+tool:''}`
    let exit:number|null|undefined
-   await env.jobs.invoke({name:'run_command',root:env.root,mode:env.mode,session:env.session,signal:env.signal,args:{program:hook.program,args},notify:env.notify,exit:code=>{exit=code},confirm:async proposal=>{
+   await env.jobs.invoke({name:'run_command',root:env.root,mode:liveMode==='bypass'?'edits':liveMode,session:env.session,signal:env.signal,args:{program:hook.program,args},notify:env.notify,exit:code=>{exit=code},confirm:async proposal=>{
      const cmd=showCommand(parseCommand(proposal))
      const d=await env.approve({id:randomUUID(),kind:'command',title,detail:`${cmd}\n工作目录 ${env.root}\n项目声明的 Hook 将以当前用户权限运行，可访问网络和工作区外的文件。拒绝或非零退出会中止当前步骤。`})
      check(d.approved,d.note||'已拒绝执行 Hook');check(await env.permission?.('hook',{program:hook.program,args})!=='deny','权限规则已拒绝此 Hook');env.guard();return {title:`${title} · ${cmd}`}

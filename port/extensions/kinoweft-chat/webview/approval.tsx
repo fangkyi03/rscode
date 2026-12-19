@@ -63,6 +63,7 @@ function PermissionBox({request:r,send,active}:ApprovalProps){
  const decline=()=>decide(false)
  const choices:Option[]=[{name:r.modified?'应用手动调整':selected?'应用所选更改':'允许一次',action:()=>decide(true),disabled:selected?.length===0}]
  if(r.canAcceptEdits)choices.push({name:'本次会话接受后续编辑',action:()=>decide(true,{acceptEdits:true}),disabled:selected?.length===0})
+ if(r.canBypass)choices.push({name:'本次会话跳过全部确认（Bypass）',action:()=>decide(true,{bypass:true})})
  if(r.canRemember)choices.push({name:'本次会话允许读取',action:()=>decide(true,{remember:true})})
  choices.push({name:'拒绝',action:decline,key:'Esc'},{name:'告诉 KinoWeft 如何调整',action:()=>setFeedback(true)})
  const reply=()=>{if(note.trim())decide(false,{note:note.trim()})}
